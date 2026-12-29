@@ -208,3 +208,46 @@ CREATE INDEX IF NOT EXISTS documents_search_idx ON documents USING GIN (to_tsvec
 CREATE INDEX IF NOT EXISTS knowledge_sources_search_idx ON knowledge_sources USING GIN (to_tsvector('simple',title||' '||url));
 CREATE INDEX IF NOT EXISTS knowledge_sources_game_created_idx ON knowledge_sources(game_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS knowledge_hubs_game_created_idx ON knowledge_hubs(game_id,created_at);
+
+-- Visitor contributions live in their own proposal table and never modify
+-- published documents directly. Only signed-in players may submit or vote.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS username text;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS auth_user_id text;
+CREATE TABLE IF NOT EXISTS knowledge_proposals (
+ id uuid PRIMARY KEY,
+ game_id text NOT NULL REFERENCES games(id),
+ path text NOT NULL,
+ kind text NOT NULL CHECK(kind IN ('edit','note','report')),
+ base_revision integer NOT NULL DEFAULT 0,
+ summary text NOT NULL DEFAULT '',
+ body_markdown text,
+ note_text text,
+ quoted_text text,
+ report_reason text CHECK(report_reason IS NULL OR report_reason IN ('inaccurate','outdated','unverified','broken_source','other')),
+ source_url text NOT NULL DEFAULT '',
+ author_player_id uuid NOT NULL REFERENCES players(id),
+ license_granted boolean NOT NULL DEFAULT false,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','withdrawn','stale')),
+ ai_assessment jsonb,
+ reviewed_by uuid REFERENCES players(id),
+ reviewed_at timestamptz,
+ merged_revision integer,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS knowledge_proposals_game_status_idx ON knowledge_proposals(game_id,status,created_at DESC);
+CREATE INDEX IF NOT EXISTS knowledge_proposals_author_created_idx ON knowledge_proposals(author_player_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS knowledge_proposal_votes (
+ proposal_id uuid NOT NULL REFERENCES knowledge_proposals(id) ON DELETE CASCADE,
+ player_id uuid NOT NULL REFERENCES players(id),
+ value integer NOT NULL CHECK(value IN (-1,1)),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(proposal_id,player_id)
+);
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='jobs'::regclass AND conname='jobs_kind_check' AND pg_get_constraintdef(oid) NOT LIKE '%proposal%') THEN
+  ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;
+  ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK(kind IN ('memory','ingestion','gap','game','source','hub','proposal'));
+ END IF;
+END $$;

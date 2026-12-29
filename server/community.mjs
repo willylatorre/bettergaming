@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import {db,query} from './store.mjs';
+import {db,query,enqueue} from './store.mjs';
 import {normalizeSource} from './live.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
 import {invalidateGameKnowledge} from './knowledge-cache.mjs';
@@ -128,5 +128,98 @@ export async function reviewContribution(id,reviewer,action,{licenseVerified=fal
    await sql("UPDATE jobs SET status='rejected',updated_at=now() WHERE game_id=$1 AND status='review' AND id<>$2",[job.game_id,id]);
   }
   await sql('UPDATE jobs SET status=$2,reviewed_by=$3,reviewed_at=now(),updated_at=now() WHERE id=$1',[id,action==='approve'?'done':'rejected',reviewer]);
+ });
+}
+
+const positiveInt=(name,fallback,max)=>{const n=Number(process.env[name]);return Number.isInteger(n)&&n>0&&n<=max?n:fallback;};
+export function proposalLimits(){
+ return {pending:positiveInt('PROPOSAL_MAX_PENDING',10,100),daily:positiveInt('PROPOSAL_DAILY_LIMIT',30,1000)};
+}
+export async function submitProposal(player,gameId,input){
+ const kind=input.kind;
+ const result=await transaction(async sql=>{
+  const game=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[gameId])).rows[0];
+  if(!game||game.scope!=='community'||game.publication!=='published')throw failure('Game not found',404);
+  const current=(await sql('SELECT markdown,revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[gameId,input.path])).rows[0];
+  if(!current)throw failure('Document not found',404);
+  if(kind==='edit'){
+   if(input.baseRevision!==current.revision)throw failure('Document changed; reload before editing.',409);
+   if(current.markdown===input.markdown)throw failure('No changes to propose.',400);
+   if(input.licenseGranted!==true)throw failure('Confirm the CC BY-SA grant for your original community contribution.',400);
+  }else if(kind==='note'&&input.licenseGranted!==true)throw failure('Confirm the CC BY-SA grant for your original community contribution.',400);
+  const limits=proposalLimits(),counts=(await sql("SELECT count(*) FILTER(WHERE status='pending')::int AS pending,count(*) FILTER(WHERE created_at>now()-interval '24 hours')::int AS daily FROM knowledge_proposals WHERE author_player_id=$1",[player])).rows[0];
+  if(counts.pending>=limits.pending)throw failure('You have too many pending submissions. Wait for review before submitting more.',429);
+  if(counts.daily>=limits.daily)throw failure('Daily submission limit reached. Try again tomorrow.',429);
+  const dupParams=[player,gameId,input.path,kind,current.revision];
+  let dupCondition="author_player_id=$1 AND game_id=$2 AND path=$3 AND kind=$4 AND base_revision=$5 AND status='pending'";
+  if(kind==='edit'){dupParams.push(input.markdown);dupCondition+=' AND body_markdown=$6';}
+  else if(kind==='note'){dupParams.push(input.note);dupCondition+=' AND note_text=$6';}
+  else{dupParams.push(input.reason,input.note);dupCondition+=' AND report_reason=$6 AND note_text=$7';}
+  const existing=(await sql('SELECT id FROM knowledge_proposals WHERE '+dupCondition+' ORDER BY created_at DESC LIMIT 1',dupParams)).rows[0];
+  if(existing)return {id:existing.id,status:'pending',duplicate:true};
+  const summary=kind==='edit'?(String(input.summary||'').trim().slice(0,1000)||'Edit '+input.path):kind==='note'?('Note on '+input.path):('Report: '+String(input.reason||'other').replaceAll('_',' '));
+  const id=randomUUID();
+  await sql("INSERT INTO knowledge_proposals(id,game_id,path,kind,base_revision,summary,body_markdown,note_text,quoted_text,report_reason,source_url,author_player_id,license_granted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+   [id,gameId,input.path,kind,current.revision,summary,kind==='edit'?input.markdown:null,kind==='edit'?null:input.note,kind==='edit'?null:(input.quotedText||''),kind==='report'?input.reason:null,input.source||'',player,kind!=='report'&&input.licenseGranted===true]);
+  return {id,status:'pending',duplicate:false};
+ });
+ if(!result.duplicate){
+  try{
+   if(process.env.OPENROUTER_API_KEY)await enqueue(player,gameId,'proposal',{proposalId:result.id});
+   else await query('UPDATE knowledge_proposals SET ai_assessment=$1 WHERE id=$2',[JSON.stringify({recommendation:'unavailable',reason:'Automated review unavailable; check evidence manually.'}),result.id]);
+  }catch{await query('UPDATE knowledge_proposals SET ai_assessment=$1 WHERE id=$2',[JSON.stringify({recommendation:'unavailable',reason:'Automated review was not queued.'}),result.id]);}
+ }
+ return result.duplicate?{id:result.id,status:result.status,duplicate:true}:{id:result.id,status:result.status};
+}
+export async function listProposals({gameId=null,viewerId=null,includeAll=false}={}){
+ const values=[viewerId||null];
+ let where="g.scope='community' AND g.publication='published'";
+ if(!includeAll)where+=" AND kp.status='pending'";
+ if(gameId){values.push(gameId);where+=' AND kp.game_id=$'+values.length;}
+ return (await query(`SELECT kp.id,kp.game_id,g.title AS game_title,kp.path,kp.kind,kp.base_revision,kp.summary,kp.body_markdown,kp.note_text,kp.quoted_text,kp.report_reason,kp.source_url,kp.license_granted,kp.status,kp.ai_assessment,kp.merged_revision,kp.created_at,kp.updated_at,
+  COALESCE(p.username,'Contributor') AS author,d.markdown AS current_markdown,d.revision AS current_revision,
+  (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=1) AS upvotes,
+  (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=-1) AS downvotes,
+  COALESCE((SELECT v.value FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.player_id=$1),0) AS my_vote
+  FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id JOIN players p ON p.id=kp.author_player_id
+  LEFT JOIN documents d ON d.game_id=kp.game_id AND d.path=kp.path
+  WHERE ${where} ORDER BY kp.created_at DESC LIMIT 200`,values)).rows;
+}
+export async function voteProposal(player,id,value){
+ if(![-1,0,1].includes(value))throw failure('Invalid vote.',400);
+ return transaction(async sql=>{
+  const row=(await sql("SELECT kp.id,kp.status FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id WHERE kp.id=$1 AND g.scope='community' AND g.publication='published' FOR UPDATE OF kp",[id])).rows[0];
+  if(!row)throw failure('Submission not found',404);
+  if(row.status!=='pending')throw failure('Submission is no longer open.',409);
+  if(value===0)await sql('DELETE FROM knowledge_proposal_votes WHERE proposal_id=$1 AND player_id=$2',[id,player]);
+  else await sql('INSERT INTO knowledge_proposal_votes(proposal_id,player_id,value) VALUES($1,$2,$3) ON CONFLICT(proposal_id,player_id) DO UPDATE SET value=EXCLUDED.value,updated_at=now()',[id,player,value]);
+  const counts=(await sql('SELECT (SELECT count(*)::int FROM knowledge_proposal_votes WHERE proposal_id=$1 AND value=1) AS upvotes,(SELECT count(*)::int FROM knowledge_proposal_votes WHERE proposal_id=$1 AND value=-1) AS downvotes',[id])).rows[0];
+  return {...counts,myVote:value};
+ });
+}
+export async function reviewProposal(id,reviewer,action){
+ return transaction(async sql=>{
+  if(!(await sql('SELECT 1 FROM players WHERE id=$1 AND admin=true',[reviewer])).rowCount)throw failure('Admin only',403);
+  const proposal=(await sql("SELECT kp.*,g.scope,g.publication FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id WHERE kp.id=$1 AND g.scope='community' FOR UPDATE OF kp",[id])).rows[0];
+  if(!proposal)throw failure('Submission not found',404);
+  if(proposal.status!=='pending')throw failure('Submission is not awaiting review.');
+  if(action==='reject'){
+   await sql("UPDATE knowledge_proposals SET status='rejected',reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,reviewer]);
+   return {status:'rejected'};
+  }
+  if(action!=='approve')throw failure('Unsupported review action.',400);
+  if(proposal.publication!=='published')throw failure('Game is not published.');
+  if(proposal.kind==='edit'){
+   const current=(await sql('SELECT revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[proposal.game_id,proposal.path])).rows[0];
+   if(!current||current.revision!==proposal.base_revision){
+    await sql("UPDATE knowledge_proposals SET status='stale',reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,reviewer]);
+    return {status:'stale'};
+   }
+   await mergeDocument(sql,{id:null,player_id:proposal.author_player_id,game_id:proposal.game_id},{path:proposal.path,markdown:proposal.body_markdown,baseRevision:proposal.base_revision,summary:proposal.summary||'Visitor edit '+proposal.path,provenance:{url:proposal.source_url||'',method:'visitor-proposal',proposalId:id}},reviewer,'CC-BY-SA-4.0');
+   await sql("UPDATE knowledge_proposals SET status='approved',merged_revision=$2,reviewed_by=$3,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,proposal.base_revision+1,reviewer]);
+   return {status:'approved',revision:proposal.base_revision+1};
+  }
+  await sql("UPDATE knowledge_proposals SET status='approved',reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,reviewer]);
+  return {status:'approved'};
  });
 }
