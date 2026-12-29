@@ -50,7 +50,7 @@ One open, community-reviewed, source-backed, versioned Markdown corpus — with 
 
 ## Evidence on Hand
 
-- **Real content:** one seeded game corpus, Final Fantasy Resonance — 42 source-cited Markdown documents dated 2026-12-29 under `knowledge/games/final-fantasy-resonance/` (plus `game.json`), including guides, mechanics, walkthrough, builds, bosses and collectibles; only one game corpus exists.
+- **Real content:** two seeded game corpora dated 2026-12-29 under `knowledge/games/`: Final Fantasy Resonance (source-cited guides, mechanics, walkthrough, builds, bosses and collectibles) and Phantom Blade Zero (18 original guides covering combat, progression, weapons, Phantom Edges, walkthrough, world, bosses, quests, collectibles, endings and trophies, each with source links).
 - **Real product surfaces/assets:** public landing (`web/landing.jsx`), public `/games` catalog/reader (`web/community.jsx`, `web/catalog.mjs`), authenticated workspace and Knowledge Studio (`web/studio.jsx`), MCP docs (`docs/mcp.md`), community export format (`docs/community-export.md`), revision history (`docs/revision-history.md`), repository/roadmap issues (#1 licensing, #11 platform).
 - **Illustrative content:** the landing phone preview uses illustrative game data (“Arin”, “Lyra”, “Stone Guardian”) rendered through real response components, labeled as a mobile concept. No real screenshots or game title-art asset are stored in the repo (only `public/favicon.png`); absent game logos use initials.
 - **Absences future work must not fabricate:** testimonials, user counts, pricing figures, official ratings/benchmarks, other game corpora, native mobile builds, payment flows, press or third-party endorsements, verified game facts beyond the sourced corpus.
