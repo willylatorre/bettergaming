@@ -18,6 +18,7 @@ import {retryIngestionJob} from './job-limits.mjs';
 import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} from './transcription-limits.mjs';
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
+import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,storedMemoryContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory} from './memory-items.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
@@ -118,9 +119,24 @@ const server=createServer(async(req,res)=>{
   const {id}=z.object({id:z.uuid()}).parse(await body(req));
   return json(res,202,await requestHubRemoval(p.id,gameIdSchema.parse(hubRemoval[1]),id));
  }
+ const memoryItemsRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/memory\/items(?:\/([a-f0-9-]{36}))?$/);
+ if(memoryItemsRoute){
+  const game=gameIdSchema.parse(memoryItemsRoute[1]),itemId=memoryItemsRoute[2],gameRecord=await getVisibleGame(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});await ensurePlayerGame(p.id,game);
+  if(!itemId&&method==='GET')return json(res,200,await listMemoryItems(p.id,game));
+  if(!itemId&&method==='POST'){
+   const input=z.object({kind:z.enum(MEMORY_KINDS),content:z.string().trim().min(1).max(MAX_MEMORY_CONTENT),evidence:z.string().trim().max(MAX_MEMORY_EVIDENCE).optional()}).parse(await body(req));
+   return json(res,201,await addManualMemoryItem(p.id,game,input));
+  }
+  if(itemId&&['POST','PATCH','PUT'].includes(method)){
+   const input=z.object({kind:z.enum(MEMORY_KINDS),content:z.string().trim().min(1).max(MAX_MEMORY_CONTENT)}).parse(await body(req));
+   return json(res,200,await editManualMemoryItem(p.id,game,itemId,input));
+  }
+  if(itemId&&method==='DELETE')return json(res,200,await deleteManualMemoryItem(p.id,game,itemId));
+  return json(res,405,{error:'Method not allowed'});
+ }
  const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents|sources|hubs)$/);
  if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGame(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});await ensurePlayerGame(p.id,game);
-  if(action==='state'&&method==='GET')return json(res,200,{...(await memory(p.id,game)),messages:(await query('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game])).rows.reverse(),savedSources:(await query('SELECT url FROM knowledge_sources WHERE game_id=$1',[game])).rows.map(r=>r.url),pendingSources:(await query("SELECT payload->>'url' AS url FROM jobs WHERE game_id=$1 AND player_id=$2 AND kind='source' AND status='review'",[game,p.id])).rows.map(r=>r.url)});
+  if(action==='state'&&method==='GET')return json(res,200,{...(await memory(p.id,game)),items:await listMemoryItems(p.id,game),messages:(await query('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game])).rows.reverse(),savedSources:(await query('SELECT url FROM knowledge_sources WHERE game_id=$1',[game])).rows.map(r=>r.url),pendingSources:(await query("SELECT payload->>'url' AS url FROM jobs WHERE game_id=$1 AND player_id=$2 AND kind='source' AND status='review'",[game,p.id])).rows.map(r=>r.url)});
   if(action==='sources'&&method==='GET')return json(res,200,(await query('SELECT id,url,title,kind,thumbnail,created_at FROM knowledge_sources WHERE game_id=$1 ORDER BY created_at DESC',[game])).rows);
   if(action==='sources'&&method==='POST'){
    const input=z.union([z.object({id:z.uuid()}),linkSchema]).parse(await body(req));
@@ -137,18 +153,18 @@ const server=createServer(async(req,res)=>{
    if(docPath!==null){const doc=(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 AND path=$2',[game,documentPathSchema.parse(docPath)])).rows[0];return doc?json(res,200,doc):json(res,404,{error:'Document not found'});}
    return json(res,200,(await query('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[game])).rows);
   }
-  if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));await query('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4',[i.memory,i.progress,p.id,game]);return json(res,200,{ok:true});}
+  if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));return json(res,200,{ok:true,...(await saveLegacyMemory(p.id,game,i))});}
   if(action==='chat'&&method==='POST'){
    const i=z.object({message:z.string().trim().min(1).max(12000),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
-   try{await reserveChat(p,game,i.requestId);await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3)",[p.id,game,i.message]);const history=(await query('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 20',[p.id,game])).rows.reverse();
+   try{await reserveChat(p,game,i.requestId);const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const history=(await query('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 20',[p.id,game])).rows.reverse();
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
    res.once('close',onClose);
    try{
     const stream=createChatStream(async emit=>{
-     const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY created_at LIMIT 10',[game])).rows,history,mem:await memory(p.id,game),emit,signal:abort.signal});
+     const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY created_at LIMIT 10',[game])).rows,history,mem:await storedMemoryContext(p.id,game),emit,signal:abort.signal});
      if(abort.signal.aborted)throw Error('Client disconnected.');
      const messageId=(await query("INSERT INTO messages(player_id,game_id,role,content,ui,live_sources) VALUES($1,$2,'assistant',$3,$4,$5) RETURNING id",[p.id,game,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[])])).rows[0].id;
-     for(const [kind,payload] of [['memory',{question:i.message,answer:answer.content}],['gap',{question:i.message,answer:answer.content,evidence:answer.evidence,liveSources:answer.liveSources?.map(({url,title})=>({url,title}))}]]){
+     for(const [kind,payload] of [['memory',{question:i.message,answer:answer.content,sourceMessageId}],['gap',{question:i.message,answer:answer.content,evidence:answer.evidence,liveSources:answer.liveSources?.map(({url,title})=>({url,title}))}]]){
       try{await enqueue(p.id,game,kind,payload);}catch(error){console.warn('Background '+kind+' job not queued:',error.status===429?'queue limit':'queue error');}
      }
      // Provider sources only; never submit player messages or model-written URLs to shared reviews.
