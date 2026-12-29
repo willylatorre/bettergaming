@@ -45,3 +45,29 @@ DO $$ BEGIN
   ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK(kind IN ('memory','ingestion','gap'));
  END IF;
 END $$;
+
+-- Existing seeded knowledge is community knowledge; new private games are owned.
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='games' AND column_name='scope' AND table_schema=current_schema()) THEN
+  ALTER TABLE games ADD COLUMN scope text NOT NULL DEFAULT 'community' CHECK(scope IN ('local','community'));
+  ALTER TABLE games ADD COLUMN publication text NOT NULL DEFAULT 'published' CHECK(publication IN ('published','pending','rejected'));
+  ALTER TABLE games ADD COLUMN owner_id uuid REFERENCES players(id);
+  ALTER TABLE games ADD COLUMN logo text NOT NULL DEFAULT '';
+  UPDATE games SET scope='local',owner_id=(SELECT id FROM players WHERE admin ORDER BY email LIMIT 1) WHERE id<>'final-fantasy-resonance' AND EXISTS(SELECT 1 FROM players WHERE admin);
+ END IF;
+END $$;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS reviewed_by uuid REFERENCES players(id);
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='jobs'::regclass AND conname='jobs_kind_check' AND pg_get_constraintdef(oid) NOT LIKE '%hub%') THEN
+  ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;
+  ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK(kind IN ('memory','ingestion','gap','game','source','hub'));
+ END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS knowledge_hubs (
+ id uuid PRIMARY KEY, game_id text NOT NULL REFERENCES games(id), url text NOT NULL, title text NOT NULL,
+ added_by uuid REFERENCES players(id), created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(game_id,url)
+);
+CREATE INDEX IF NOT EXISTS games_owner_idx ON games(owner_id);
+CREATE INDEX IF NOT EXISTS jobs_game_status_idx ON jobs(game_id,status);

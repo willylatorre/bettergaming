@@ -26,8 +26,9 @@ export async function initAuth(){
 export async function getPlayer(req){const session=await auth.api.getSession({headers:fromNodeHeaders(req.headers)});if(!session)return null;return (await query('SELECT * FROM players WHERE email=$1',[session.user.email.toLowerCase()])).rows[0]||null;}
 export const authNodeHandler=toNodeHandler(auth);
 export const mcpNodeHandler=toNodeHandler(requireMcpAuth(auth,async(request,claims)=>{
- if(!claims.sub||!(await query('SELECT 1 FROM "user" u JOIN players p ON u.email=p.email WHERE u.id=$1',[claims.sub])).rowCount)return new Response('Forbidden',{status:403});
+ const player=claims.sub&&(await query('SELECT p.id FROM "user" u JOIN players p ON lower(u.email)=p.email WHERE u.id=$1',[claims.sub])).rows[0];
+ if(!player)return new Response('Forbidden',{status:403});
  if(request.method!=='POST')return new Response(null,{status:405});
- const server=createKnowledgeServer(),transport=new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
+ const server=createKnowledgeServer(player.id),transport=new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
  await server.connect(transport);try{return await transport.handleRequest(request);}finally{await server.close();}
 },{resource:origin+'/mcp',requiredScopes:['knowledge:read']}));

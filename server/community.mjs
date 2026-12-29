@@ -1,0 +1,77 @@
+import {randomUUID} from 'node:crypto';
+import {z} from 'zod';
+import {db,query} from './store.mjs';
+import {normalizeSource} from './live.mjs';
+
+export const visibleGames="(g.scope='community' AND g.publication='published' OR g.owner_id=$1 AND g.publication IN ('published','pending'))";
+export const publicGames="g.scope='community' AND g.publication='published'";
+export const gameFields='g.id,g.title,g.genre,g.description,g.scope,g.publication,g.logo';
+export function visibleTo(game,player){return game?.publication==='published'&&game.scope==='community'||!!player&&game?.owner_id===player&&['published','pending'].includes(game.publication);}
+export function needsReview(game){return game.scope==='community';}
+export const logoSchema=z.string().max(450000).refine(s=>!s||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(s),'Upload a PNG, JPEG or WebP logo.');
+export const linkSchema=z.object({url:z.url().max(2000).refine(u=>!!normalizeSource({url:u},'web'),'Use a public HTTPS link'),title:z.string().trim().min(1).max(250)});
+export async function getVisibleGame(id,player,sql=query){return (await sql('SELECT g.* FROM games g WHERE g.id=$2 AND '+visibleGames,[player??null,id])).rows[0];}
+export async function transaction(fn){const c=await db.connect();try{await c.query('BEGIN');const result=await fn(c.query.bind(c));await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
+const failure=(msg,status=409)=>Object.assign(Error(msg),{status});
+export async function createGame(player,input){
+ return transaction(async sql=>{
+  const id=input.id.slice(0,60)+'-'+randomUUID().slice(0,8),pending=input.scope==='community';
+  await sql('INSERT INTO games(id,title,genre,description,scope,publication,owner_id,logo) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[id,input.title,input.genre,input.description,input.scope,pending?'pending':'published',player,input.logo||'']);
+  await sql('INSERT INTO player_games(player_id,game_id) VALUES($1,$2)',[player,id]);
+  if(pending)await insertReview(sql,player,id,'game',{title:input.title,genre:input.genre,description:input.description},{before:'',markdown:'# '+input.title+'\n\n'+input.description+'\n\nGenre: '+input.genre,summary:'Add a new community game'});
+  return {id,status:pending?'review':'published'};
+ });
+}
+async function insertReview(sql,player,game,kind,payload,result){
+ const id=randomUUID();await sql("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,$4,'review',$5,$6)",[id,player,game,kind,JSON.stringify(payload),JSON.stringify(result)]);return id;
+}
+export async function submitLink(player,game,input,kind='source',{automatic=false}={}){
+ const source=normalizeSource(input,kind==='hub'?'web':input.kind||'web');if(!source)throw failure('Invalid source URL',400);
+ return transaction(async sql=>{
+  const g=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[game])).rows[0];if(!visibleTo(g,player))throw failure('Game not found',404);
+  const table=kind==='hub'?'knowledge_hubs':'knowledge_sources';
+  if((await sql('SELECT 1 FROM '+table+' WHERE game_id=$1 AND url=$2',[game,source.url])).rowCount)return {status:'saved',url:source.url};
+  if(needsReview(g)){
+   const existing=(await sql("SELECT id FROM jobs WHERE game_id=$1 AND kind=$2 AND status='review' AND payload->>'url'=$3",[game,kind,source.url])).rows[0];
+   if(existing)return {id:existing.id,status:'review',url:source.url};
+   if(automatic&&(await sql("SELECT 1 FROM jobs WHERE game_id=$1 AND kind=$2 AND status='rejected' AND payload->>'url'=$3",[game,kind,source.url])).rowCount)return {status:'rejected',url:source.url};
+   const id=await insertReview(sql,player,game,kind,source,{before:'',markdown:'- ['+source.title+']('+source.url+')',summary:kind==='hub'?'Add a prioritized KnowledgeHub link':'Add a source bookmark'});
+   return {id,status:'review',url:source.url,created:true};
+  }
+  await mergeLink(sql,player,game,kind,source);return {status:'saved',url:source.url,created:true};
+ });
+}
+async function mergeLink(sql,player,game,kind,s){
+ if(kind==='hub')await sql('INSERT INTO knowledge_hubs(id,game_id,url,title,added_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,player]);
+ else await sql('INSERT INTO knowledge_sources(id,game_id,url,title,kind,thumbnail,added_by) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,s.kind,s.thumbnail,player]);
+}
+export async function mergeDocument(sql,job,result){
+ // Serialize new-document inserts and competing revisions for the same game.
+ await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[job.game_id]);
+ const current=(await sql('SELECT revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[job.game_id,result.path])).rows[0];
+ if((current?.revision||0)!==result.baseRevision)throw failure('Document changed; retry to regenerate against the latest revision.');
+ if(current)await sql('UPDATE documents SET markdown=$3,revision=revision+1,updated_at=now() WHERE game_id=$1 AND path=$2',[job.game_id,result.path,result.markdown]);
+ else await sql('INSERT INTO documents(game_id,path,markdown) VALUES($1,$2,$3)',[job.game_id,result.path,result.markdown]);
+}
+export async function reviewContribution(id,reviewer,action){
+ return transaction(async sql=>{
+  if(!(await sql('SELECT 1 FROM players WHERE id=$1 AND admin=true',[reviewer])).rowCount)throw failure('Admin only',403);
+  const job=(await sql("SELECT j.*,g.scope,g.publication FROM jobs j JOIN games g ON g.id=j.game_id WHERE j.id=$1 AND g.scope='community' AND j.kind IN ('ingestion','game','source','hub') FOR UPDATE OF j",[id])).rows[0];
+  if(!job)throw failure('Contribution not found',404);
+  if(action==='retry'){
+   if(job.kind!=='ingestion'||!['failed','review'].includes(job.status))throw failure('Contribution cannot be retried.');
+   await sql("UPDATE jobs SET status='queued',error=NULL,result=NULL,updated_at=now() WHERE id=$1",[id]);return;
+  }
+  if(job.status!=='review')throw failure('Contribution is not awaiting review.');
+  if(action==='approve'){
+   if(job.kind!=='game'&&job.publication!=='published')throw failure('Approve the game first.');
+   if(job.kind==='ingestion')await mergeDocument(sql,job,job.result);
+   else if(job.kind==='game')await sql("UPDATE games SET publication='published',owner_id=NULL WHERE id=$1 AND publication='pending'",[job.game_id]);
+   else await mergeLink(sql,job.player_id,job.game_id,job.kind,job.payload);
+  }else if(job.kind==='game'){
+   await sql("UPDATE games SET publication='rejected' WHERE id=$1 AND publication='pending'",[job.game_id]);
+   await sql("UPDATE jobs SET status='rejected',updated_at=now() WHERE game_id=$1 AND status='review' AND id<>$2",[job.game_id,id]);
+  }
+  await sql('UPDATE jobs SET status=$2,reviewed_by=$3,reviewed_at=now(),updated_at=now() WHERE id=$1',[id,action==='approve'?'done':'rejected',reviewer]);
+ });
+}

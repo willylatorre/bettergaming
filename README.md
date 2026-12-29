@@ -52,3 +52,13 @@ React/Vite, Node HTTP server, PostgreSQL, Better Auth + MCP plugin, official MCP
 npm test
 npm run build
 ```
+
+## Local and community game libraries
+
+`/games` is a public, read-only catalog of published community games, their approved documents, KnowledgeHub links and source bookmarks. The application still requires login for chat and contributions; open registration is deliberately disabled. Local libraries are server-side, account-owned private games, not device-local browser storage. Their documents, sources and hubs are inaccessible to other accounts and their MCP sessions. Final Fantasy Resonance is the seeded community game; existing starter documents are retained (their caveats still apply). The first game uses publisher promotional title art from Square Enix's TGS page. Upload a small PNG/JPEG/WebP logo when adding other games; absent logos use initials.
+
+Local ingestion jobs publish successful Markdown revisions automatically. New community games, source links, KnowledgeHub links, and document edits enter a shared admin review queue. The dashboard shows a line-based diff, contributor, source, status and approval/rejection; revision conflicts require regeneration rather than overwriting approved content. Community game submissions are private to their contributor until approved. The admin dashboard never reviews local games. A future automated evaluator can be added to the contribution workflow; currently human approval is required for every community merge.
+
+The chat knowledge loop automatically submits provider-returned links: local games save immediately, community games queue review. When the provider supplies an actual citation excerpt, up to one additional Markdown processing job is queued per answer; snippets may not be adequate, so documents explicitly mark uncertainty. Links alone are bookmarks, not proof, and no automatic YouTube downloading or transcription is performed. Search first uses curated Markdown, then approved KnowledgeHub URLs via a domain-constrained search (citations outside the link's path are filtered), then broad live search as needed. These additional calls incur provider costs. Private memory and chat text are never included in public contributions. Knowledge gaps remain personal.
+
+CI runs an integration test against an isolated PostgreSQL service. To run it locally, set TEST_DATABASE_URL to a **disposable test database**, not production, then run npm test.

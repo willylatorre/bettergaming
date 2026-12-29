@@ -15,3 +15,16 @@ test('real React JSON Render registry renders legacy and new gaming widgets',asy
   assert.match(buildMarkup,/Recommended party/);assert.match(buildMarkup,/Example hero/);assert.match(buildMarkup,/Support/);
  }finally{await vite.close();}
 });
+test('community review renders added and removed lines and pending source status',async()=>{
+ const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
+ try{
+  const {TextDiff,GameLogo}=await vite.ssrLoadModule('/web/community.jsx');
+  const {LiveSources}=await vite.ssrLoadModule('/web/live-sources.jsx');
+  const diff=renderToStaticMarkup(React.createElement(TextDiff,{before:'same\nold',after:'same\nnew'}));
+  assert.match(diff,/diff-line remove/);assert.match(diff,/diff-line add/);assert.match(diff,/old/);assert.match(diff,/new/);
+  assert.match(renderToStaticMarkup(React.createElement(GameLogo,{game:{title:'Final Fantasy Resonance'}})),/FFR/);
+  const source={id:'1',url:'https://example.com/guide',title:'Guide',kind:'web'};
+  const card=renderToStaticMarkup(React.createElement(LiveSources,{sources:[source],saved:new Set(),pendingSources:new Set([source.url]),scope:'community',canSave:true}));
+  assert.match(card,/Submitted for review/);assert.match(card,/disabled/);
+ }finally{await vite.close()}
+});
