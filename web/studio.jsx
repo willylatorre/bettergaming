@@ -6,6 +6,8 @@ import { SearchSelect } from './search-select.jsx';
 import { documentLabel } from './catalog.mjs';
 import { api } from './api.mjs';
 
+const MarkdownEditor = React.lazy(() => import('./markdown-editor.jsx').then(module => ({ default: module.MarkdownEditor })));
+
 const scopeLabel = game =>
   game.scope === 'local' ? 'Private' : game.publication === 'pending' ? 'Community · pending' : 'Community';
 
@@ -249,15 +251,17 @@ function DocumentEditor({ doc, game, pending, notify, onCancel, onSubmitted }) {
           <p className="muted">
             Edit this document&apos;s Markdown directly. Save to preview a line-by-line diff before sending it {isCommunity ? 'for community review' : 'and publishing it immediately'}.
           </p>
-          <label>Document Markdown
-            <textarea
-              className="markdown-editor"
-              rows={22}
-              value={draft}
-              onChange={event => setDraft(event.target.value)}
-              required
-            />
-          </label>
+          <div className="editor-field">
+            <span className="editor-field-label">Document Markdown</span>
+            <React.Suspense fallback={<div className="markdown-editor-loading">Loading editor…</div>}>
+              <MarkdownEditor
+                value={draft}
+                onChange={setDraft}
+                ariaLabel="Document Markdown"
+                placeholder="Write or paste Markdown here…"
+              />
+            </React.Suspense>
+          </div>
           <div className="studio-form-row">
             <label>Change summary (optional)
               <input
