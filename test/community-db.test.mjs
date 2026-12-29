@@ -7,6 +7,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  const {db,query,init}=await import('../server/store.mjs');
  const {createGame,getVisibleGame,submitLink,reviewContribution,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
  const {communityExport}=await import('../server/community-export.mjs');
+ const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
  const admin=randomUUID(),alice=randomUUID(),bob=randomUUID();
  try{
   await query((await readFile(new URL('../server/schema.sql',import.meta.url),'utf8')).split('-- Existing seeded knowledge')[0]);
@@ -50,6 +51,26 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.equal((await query('SELECT markdown FROM documents WHERE game_id=$1',[community.id])).rows[0].markdown,'New guide');
   await assert.rejects(transaction(sql=>mergeDocument(sql,{game_id:community.id},proposal)),/Document changed/);
   const publicIds=(await query('SELECT id FROM games g WHERE '+publicGames)).rows.map(r=>r.id);
-  assert.ok(publicIds.includes(community.id));assert.ok(!publicIds.includes(local.id));assert.ok(publicIds.includes('final-fantasy-resonance'));
+  assert.ok(publicIds.includes(community.id));
+  const adminUser={id:admin,admin:true},aliceUser={id:alice,admin:false},bobUser={id:bob,admin:false};
+  assert.equal((await listRevisions(community.id,'guide.md',adminUser)).revisions[0].kind,'ingestion');
+  assert.equal((await readRevision('final-fantasy-resonance','index.md',1,adminUser)).markdown,'Preserved existing guide');
+  await assert.rejects(listRevisions(community.id,'guide.md',aliceUser),/Game not found/);
+  const review2=randomUUID(),proposal2={...proposal,markdown:'Changed guide',baseRevision:1};
+  await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','review','{}',$4)",[review2,alice,community.id,JSON.stringify(proposal2)]);
+  await reviewContribution(review2,admin,'approve');
+  await assert.rejects(restoreRevision(community.id,'guide.md',adminUser,{revision:1,expectedRevision:1,reason:'Stale restore'}),/Document changed/);
+  assert.deepEqual(await restoreRevision(community.id,'guide.md',adminUser,{revision:1,expectedRevision:2,reason:'Correct the guide'}),{revision:3,restoredFrom:1});
+  assert.equal((await communityExport(community.id)).documents[0].markdown,'New guide');
+  assert.deepEqual((await listRevisions(community.id,'guide.md',adminUser)).revisions.map(r=>r.revision),[3,2,1]);
+  const localJob=randomUUID();
+  await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload) VALUES($1,$2,$3,'ingestion','running','{}')",[localJob,alice,local.id]);
+  await transaction(sql=>mergeDocument(sql,{id:localJob,player_id:alice,game_id:local.id},proposal));
+  assert.equal((await listRevisions(local.id,'guide.md',aliceUser)).revisions[0].kind,'ingestion');
+  await assert.rejects(listRevisions(local.id,'guide.md',adminUser),/Game not found/);
+  await assert.rejects(listRevisions(local.id,'guide.md',bobUser),/Game not found/);
+  await init();
+  assert.equal((await listRevisions(community.id,'guide.md',adminUser)).revisions.length,3);
+  assert.ok(!publicIds.includes(local.id));assert.ok(publicIds.includes('final-fantasy-resonance'));
  }finally{await db.end();}
 });

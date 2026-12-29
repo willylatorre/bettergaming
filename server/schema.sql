@@ -71,3 +71,32 @@ CREATE TABLE IF NOT EXISTS knowledge_hubs (
 );
 CREATE INDEX IF NOT EXISTS games_owner_idx ON games(owner_id);
 CREATE INDEX IF NOT EXISTS jobs_game_status_idx ON jobs(game_id,status);
+
+-- Keep an immutable content snapshot for each document revision. Existing
+-- installations start at the current revision: earlier content is not invented.
+CREATE TABLE IF NOT EXISTS document_revisions (
+ game_id text NOT NULL REFERENCES games(id), path text NOT NULL, revision integer NOT NULL,
+ markdown text NOT NULL, created_at timestamptz NOT NULL,
+ kind text NOT NULL DEFAULT 'baseline' CHECK(kind IN ('baseline','ingestion','restore')),
+ actor_id uuid REFERENCES players(id), contributor_id uuid REFERENCES players(id),
+ job_id uuid REFERENCES jobs(id), summary text NOT NULL DEFAULT '',
+ provenance jsonb NOT NULL DEFAULT '{}'::jsonb, restored_from integer,
+ PRIMARY KEY(game_id,path,revision)
+);
+INSERT INTO document_revisions(game_id,path,revision,markdown,created_at)
+ SELECT game_id,path,revision,markdown,updated_at FROM documents
+ ON CONFLICT DO NOTHING;
+CREATE OR REPLACE FUNCTION snapshot_document_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF NEW.revision=OLD.revision AND NEW.markdown=OLD.markdown THEN RETURN NEW; END IF;
+  IF NEW.revision<>OLD.revision+1 THEN RAISE EXCEPTION 'Document revision must advance by one'; END IF;
+ END IF;
+ INSERT INTO document_revisions(game_id,path,revision,markdown,created_at)
+ VALUES(NEW.game_id,NEW.path,NEW.revision,NEW.markdown,NEW.updated_at);
+ RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS document_revision_snapshot ON documents;
+CREATE TRIGGER document_revision_snapshot AFTER INSERT OR UPDATE OF markdown,revision ON documents
+ FOR EACH ROW EXECUTE FUNCTION snapshot_document_revision();
