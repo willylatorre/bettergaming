@@ -11,6 +11,8 @@ import { config,chat,defaultModel,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
+import {extractTextFromFile} from './extract.mjs';
+import {lookupGames} from './game-lookup.mjs';
 import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
@@ -51,8 +53,13 @@ const server=createServer(async(req,res)=>{
  }
  const publicGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)$/);
  if(publicGame&&method==='GET'){
-  const id=publicGame[1],game=(await query('SELECT '+gameFields+' FROM games g WHERE g.id=$1 AND '+publicGames,[id])).rows[0];if(!game)return json(res,404,{error:'Game not found'});
-  return json(res,200,{game,documents:(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[id])).rows,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
+  const id=publicGame[1];let game=(await query('SELECT '+gameFields+' FROM games g WHERE g.id=$1 AND '+publicGames,[id])).rows[0],preview=null;
+  if(!game){
+   const viewer=await getPlayer(req).catch(()=>null);
+   if(viewer){game=(await query('SELECT '+gameFields+" FROM games g WHERE g.id=$1 AND g.owner_id=$2 AND g.scope='community' AND g.publication='pending'",[id,viewer.id])).rows[0];if(game)preview='pending';}
+  }
+  if(!game)return json(res,404,{error:'Game not found'});
+  return json(res,200,{game,preview,documents:(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[id])).rows,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
  }
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});
  if(path==='/api/me'&&method==='GET')return json(res,200,{email:p.email,username:p.username,admin:p.admin,googleEnabled,hasKey:!!(p.encrypted_key||process.env.OPENROUTER_API_KEY),chatModel:p.chat_model||process.env.CHAT_MODEL||defaultModel,processingModel:p.processing_model||process.env.PROCESSING_MODEL||defaultModel});
@@ -63,7 +70,13 @@ const server=createServer(async(req,res)=>{
  }
  if(path==='/api/games'&&method==='GET')return json(res,200,(await query("SELECT "+gameFields+",COALESCE(pg.progress,'') AS progress,(pg.player_id IS NOT NULL) AS in_library FROM games g LEFT JOIN player_games pg ON g.id=pg.game_id AND pg.player_id=$1 WHERE "+visibleGames+" ORDER BY title",[p.id])).rows);
  if(path==='/api/games'&&method==='POST'){
-  const i=z.object({id:gameIdSchema,title:z.string().trim().min(1).max(120),genre:z.string().max(120),description:z.string().max(500),scope:z.enum(['local','community']),logo:logoSchema.optional(),releaseDate:z.iso.date().optional()}).parse(await body(req));return json(res,201,await createGame(p.id,i));
+  const i=z.object({id:gameIdSchema,title:z.string().trim().min(1).max(120),genre:z.string().max(120),description:z.string().max(500),scope:z.enum(['local','community']),logo:logoSchema.optional(),releaseDate:z.iso.date().optional()}).parse(await body(req));
+  const created=await createGame(p.id,i);
+  if(p.admin&&i.scope==='community'&&created.status==='review'){
+   const job=(await query("SELECT id FROM jobs WHERE game_id=$1 AND kind='game' AND status='review' ORDER BY created_at DESC LIMIT 1",[created.id])).rows[0];
+   if(job){await reviewContribution(job.id,p.id,'approve');created.status='published';}
+  }
+  return json(res,201,created);
  }
  const libraryRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/library$/);
  if(libraryRoute&&method==='POST'){
@@ -135,6 +148,20 @@ const server=createServer(async(req,res)=>{
    }finally{activeChats.delete(lock);}return;
   }
  }
+ if(path==='/api/studio/game-lookup'&&method==='GET'){
+  const q=new URL(req.url,'http://localhost').searchParams.get('q')||'';
+  const term=z.string().trim().min(2).max(100).parse(q);
+  return json(res,200,await lookupGames(term,{playerId:p.id}));
+ }
+ if(path==='/api/studio/extract'&&method==='POST'){
+  if(!req.headers['content-type']?.startsWith('multipart/form-data;'))return json(res,400,{error:'Upload must use multipart/form-data.'});
+  const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>12*1024*1024)return json(res,413,{error:'Upload exceeds 12 MB.'});chunks.push(c);}
+  let form;try{form=await new Request('http://localhost',{method:'POST',headers:{'content-type':req.headers['content-type']},body:Buffer.concat(chunks)}).formData();}catch{return json(res,400,{error:'Invalid upload.'});}
+  const file=form.get('file');if(!file||typeof file==='string')return json(res,400,{error:'Choose a file to upload.'});
+  const name=typeof file.name==='string'?file.name:'';
+  const text=await extractTextFromFile(name,file.type,Buffer.from(await file.arrayBuffer()));
+  return json(res,200,{text,name});
+ }
  if(path==='/api/studio/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'path' AS path,j.result,j.error,j.created_at,g.scope,g.title FROM jobs j JOIN games g ON g.id=j.game_id WHERE j.player_id=$1 AND j.kind IN ('ingestion','game','source','hub') ORDER BY j.created_at DESC LIMIT 100",[p.id])).rows);
  if(path==='/api/studio/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
  const ownGap=path.match(/^\/api\/studio\/gaps\/([a-f0-9-]{36})$/);
@@ -158,7 +185,15 @@ const server=createServer(async(req,res)=>{
    }finally{res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Transcription reservation cleanup failed'));}
 
   }
-  if(path==='/api/studio/ingest'&&method==='POST'){const i=z.object({game:gameIdSchema,path:z.union([documentPathSchema,z.literal('auto')]),source:z.url().max(2000).refine(x=>/^https:\/\//.test(x)),text:z.string().trim().max(120000).optional(),fetchSource:z.boolean().optional(),licenseGranted:z.boolean().optional(),authorized:z.literal(true)}).refine(x=>x.fetchSource||x.text?.length>=20,{message:'Add authorized notes or select fetch from URL.'}).parse(await body(req));safeSourceUrl(i.source);const game=await getVisibleGame(i.game,p.id);if(!game)return json(res,404,{error:'Game not found'});if(game.scope==='community'&&!i.licenseGranted)return json(res,400,{error:'Confirm the CC BY-SA grant for your original community contribution.'});await requireEntitlement(p);if(!config(p).key)return json(res,400,{error:'Configure OpenRouter first.'});const id=await enqueue(p.id,i.game,'ingestion',{path:i.path,source:i.source,text:i.text||'',fetchSource:!!i.fetchSource,licenseGranted:game.scope==='community'&&!!i.licenseGranted});return json(res,202,{id});}
+  if(path==='/api/studio/ingest'&&method==='POST'){
+   const i=z.object({game:gameIdSchema,path:z.union([documentPathSchema,z.literal('auto')]),source:z.string().trim().max(2000).optional().default(''),text:z.string().trim().max(120000).optional(),fetchSource:z.boolean().optional(),licenseGranted:z.boolean().optional(),authorized:z.literal(true)})
+    .refine(x=>x.fetchSource||x.text?.length>=20,{message:'Add authorized notes or select fetch from URL.'})
+    .refine(x=>!x.fetchSource||/^https:\/\//.test(x.source||''),{message:'A public HTTPS source URL is required to fetch a page.'})
+    .refine(x=>!x.source||/^https:\/\//.test(x.source),{message:'Only public HTTPS source URLs are supported.'})
+    .parse(await body(req));
+   if(i.source)safeSourceUrl(i.source);
+   const game=await getVisibleGame(i.game,p.id);if(!game)return json(res,404,{error:'Game not found'});if(game.scope==='community'&&!i.licenseGranted)return json(res,400,{error:'Confirm the CC BY-SA grant for your original community contribution.'});await requireEntitlement(p);if(!config(p).key)return json(res,400,{error:'Configure OpenRouter first.'});const id=await enqueue(p.id,i.game,'ingestion',{path:i.path,source:i.source||'',text:i.text||'',fetchSource:!!i.fetchSource,licenseGranted:game.scope==='community'&&!!i.licenseGranted});return json(res,202,{id});
+  }
  if(path.startsWith('/api/admin/')){if(!p.admin)return json(res,403,{error:'Admin only'});
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
