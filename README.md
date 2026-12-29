@@ -71,16 +71,16 @@ The chat knowledge loop automatically submits provider-returned links: local gam
 
 CI runs an integration test against an isolated PostgreSQL service. To run it locally, set TEST_DATABASE_URL to a **disposable test database**, not production, then run npm test.
 
-## Private YouTube transcripts
+## Private YouTube transcripts (admin only)
 
-YouTube URLs are not fetched or downloaded by the server. For the repository owner's own private notes, extract captions (or transcribe the audio) on your machine with the local helper, which writes only under the gitignored `private/` folder:
+Normal ingestion still never downloads YouTube URLs. The server exposes an admin-only extraction service (`POST /api/admin/youtube/extract`) used by the Knowledge Studio **Contribute → Text or document** form when the signed-in account has `admin=true`; other accounts receive `403 Admin only` and do not see the control. It extracts captions with `yt-dlp` first and falls back to downloading/compressing audio with `ffmpeg`, then transcribing through OpenRouter's speech-to-text endpoint using the same `OPENROUTER_API_KEY` as chat (`OPENROUTER_TRANSCRIPTION_MODEL`, default `openai/whisper-large-v3-turbo` — open weights and roughly 33× cheaper than `openai/whisper-1`; use `openai/whisper-large-v3` for more accuracy at about 13× cheaper than whisper-1). No separate transcription key is required. The Docker image installs `yt-dlp` and `ffmpeg`; for local development set `YT_DLP_PATH`/`FFMPEG_PATH` if they are not on `PATH`.
+
+To keep the result private, select a Local game before extracting/processing: local games are account-owned, auto-publish only for the owner, and never enter public or community review. A local CLI wrapper remains available for owner-only use and writes to the gitignored `private/youtube/<video-id>.md` folder (two nested levels):
 
 ```sh
 npm run youtube:private -- "https://www.youtube.com/watch?v=XxMB1egPXls"
 npm run youtube:private -- "https://www.youtube.com/watch?v=HnmRUQ0OxIo&t=2768s" --audio
 ```
-
-The helper uses `yt-dlp` for captions and optional audio, plus `ffmpeg` to compress/split audio for the 25 MB limit. `--audio` uses `TRANSCRIPTION_URL` and `TRANSCRIPTION_API_KEY` (the same OpenAI-compatible endpoint as Knowledge Studio) with `TRANSCRIPTION_MODEL` (default `whisper-1`). Output defaults to `private/youtube/<video-id>.md` (two nested levels). To use a transcript only yourself, create a Local game in BetterGaming, open Knowledge Studio, select that private game, choose Contribute → Text or document, upload the generated Markdown, confirm source permission, and Process & save. Local games are account-owned and never enter public or community review. The server never downloads YouTube content, and other users cannot access private games or your local `private/` folder.
 
 ## Source ingestion and reviewer recommendation
 

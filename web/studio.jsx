@@ -335,6 +335,8 @@ export function Studio({ games, active, notify, onGames, me }) {
   const [licenseGranted, setLicenseGranted] = useState(false);
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [youtubeBusy, setYoutubeBusy] = useState(false);
   const [newGame, setNewGame] = useState(false);
   const [linkType, setLinkType] = useState('hubs');
   const [editing, setEditing] = useState(null);
@@ -409,6 +411,22 @@ export function Studio({ games, active, notify, onGames, me }) {
       notify(error.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function extractYoutube() {
+    if (!youtubeUrl.trim()) return;
+    setYoutubeBusy(true);
+    try {
+      const result = await api('/api/admin/youtube/extract', { url: youtubeUrl.trim() });
+      setSource(result.source);
+      setText(result.text);
+      setFetchSource(false);
+      notify('YouTube transcript ready (' + result.method + ') — review and ' + (isLocal ? 'Process & save' : 'choose a private game before saving'));
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setYoutubeBusy(false);
     }
   }
 
@@ -755,6 +773,22 @@ export function Studio({ games, active, notify, onGames, me }) {
 
               {mode === 'text' && (
                 <form className="stack" onSubmit={submitSource}>
+                  {me?.admin && (
+                    <div className="stack youtube-extract">
+                      <label>YouTube transcript (admin only)
+                        <input
+                          type="url"
+                          value={youtubeUrl}
+                          onChange={event => setYoutubeUrl(event.target.value)}
+                          placeholder="https://www.youtube.com/watch?v=…"
+                        />
+                      </label>
+                      <button type="button" className="secondary" disabled={youtubeBusy || !youtubeUrl.trim()} onClick={extractYoutube}>
+                        {youtubeBusy ? 'Extracting…' : 'Extract YouTube transcript'}
+                      </button>
+                      <small>Runs on the server with yt-dlp (captions first; optional audio transcription). Use a private Local game to keep the result to yourself.</small>
+                    </div>
+                  )}
                   <SearchSelect
                     label="Target document"
                     value={path}

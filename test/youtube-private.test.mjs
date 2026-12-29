@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseYouTubeUrl, cleanCaptions, transcriptMarkdown, splitForIngestion } from '../scripts/youtube-private.mjs';
+import { transcribeWithOpenRouter, extractYouTube } from '../server/youtube.mjs';
 
 test('YouTube URL parser handles watch, short and timestamped links', () => {
   assert.deepEqual(parseYouTubeUrl('https://www.youtube.com/watch?v=XxMB1egPXls'), { id: 'XxMB1egPXls', url: 'https://www.youtube.com/watch?v=XxMB1egPXls', startSeconds: null });
@@ -35,4 +36,33 @@ test('transcript markdown and chunking preserve a bounded, sourced private file'
   const parts = splitForIngestion('a'.repeat(250), 100);
   assert.equal(parts.length, 3);
   assert.ok(parts.every(part => part.length <= 100));
+});
+
+test('OpenRouter transcription uses the shared key and base64 JSON payload', async () => {
+  const old = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    let seen;
+    const data = await transcribeWithOpenRouter(Buffer.from('abc'), 'mp3', {
+      language: 'en',
+      fetchImpl: async (url, options) => {
+        seen = { url, options };
+        return new Response(JSON.stringify({ text: 'hello world' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    assert.equal(data.text, 'hello world');
+    assert.equal(seen.url, 'https://openrouter.ai/api/v1/audio/transcriptions');
+    assert.equal(seen.options.headers.Authorization, 'Bearer test-openrouter-key');
+    const body = JSON.parse(seen.options.body);
+    assert.equal(body.model, 'openai/whisper-large-v3-turbo');
+    assert.equal(body.input_audio.format, 'mp3');
+    assert.equal(body.input_audio.data, Buffer.from('abc').toString('base64'));
+    assert.equal(body.language, 'en');
+  } finally {
+    if (old === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = old;
+  }
+});
+
+test('YouTube extraction rejects non-YouTube URLs before invoking external tools', async () => {
+  await assert.rejects(extractYouTube('https://example.com/watch?v=XxMB1egPXls'), /video ID/);
 });
