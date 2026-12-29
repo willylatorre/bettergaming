@@ -1,6 +1,6 @@
 # BetterGaming
 
-A personal, self-hosted gaming companion with an agent-accessible, curated Markdown knowledge base.
+BetterGaming.dev combines community-maintained gaming knowledge and MCP with a personal AI companion. The hosted companion is intended to be paid, with limited trial access and a native mobile app on the [roadmap](https://github.com/willylatorre/bettergaming/issues/11). Explicit open-source licensing and knowledge exports are tracked in [#1](https://github.com/willylatorre/bettergaming/issues/1).
 
 ## Quick start
 
@@ -18,11 +18,11 @@ npm run build
 npm start
 ```
 
-The server handles the built React app and API on port 3000. To iterate on the frontend, use `npx vite` in another terminal. Better Auth automatically migrates its schema and bootstraps the configured administrator on first launch. Public sign-up is disabled; password changes are not yet exposed in the UI.
+The server handles the built React app and API on port 3000. The public landing is at `/`, community knowledge at `/games`, and the private companion at `/app`. MCP OAuth uses the existing `/sign-in` and `/consent` routes. To iterate on the frontend, use `npx vite` in another terminal. Better Auth automatically migrates its schema and bootstraps the configured administrator on first launch. Public sign-up is disabled; password changes are not yet exposed in the UI.
 
 ## Coolify
 
-Create a Docker Compose application from this repository, configure the environment variables in the example file, and point the app service (port 3000) at your domain (e.g. https://gaming.adrianlatorre.com). Configure DNS to your Coolify host and use HTTPS. The PostgreSQL service is internal with a persistent volume. Back up the database; approved Markdown revisions, chats and private memory are stored there. Change the bootstrap credentials before first deployment. The configured bootstrap password does not reset an existing password. Do not commit any secrets.
+Create a Docker Compose application from this repository, configure the environment variables in the example file, and point the app service (port 3000) at your domain (e.g. https://bettergaming.dev). Configure DNS to your Coolify host and use HTTPS. The PostgreSQL service is internal with a persistent volume. Back up the database; approved Markdown revisions, chats and private memory are stored there. Change the bootstrap credentials before first deployment. The configured bootstrap password does not reset an existing password. Do not commit any secrets.
 
 ## Models and tools
 
