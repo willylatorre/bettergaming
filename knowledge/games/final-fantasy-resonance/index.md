@@ -60,12 +60,10 @@ Between battles you equip one Vision per hero, buy and equip abilities with AP, 
 
 - `characters/rain.md`, `lasswell.md`, `fina.md`, `lid.md`, `nichol.md`, `jake.md`, `sakura.md`, `dark-fina.md` — kits, roles, Limit Bursts, build priorities.
 - `characters/characters.md` — roster overview, join chapters, roles, stats and Limit Bursts.
-- `builds/party.md` — team construction, best party per chapter, ready-made boss and farming parties, ability combinations.
+- `builds/party.md` — team construction, best party per chapter (including chapter 1–3 Vision tables and boss coverage), ready-made boss and farming parties, ability combinations.
 - `builds/vision-tier-list.md` — comparison of major community tier lists and role recommendations.
 - `builds/vision-pairings.md` — best Vision for each hero and each role, plus element coverage.
 - `builds/endgame-builds.md` — S-tier Mastery ability builds (Spellblade spam, Meltdown Fire Eater, Mechabo stagger, multi-cast magic, counter tank).
-- `builds/chapter-03.md` — focused Olderion-era party and Vision recommendations.
-- `builds/chapter-01.md` — early-game boss-by-boss Visions and team.
 
 ### Bosses, endgame and collectibles
 
