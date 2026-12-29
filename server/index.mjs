@@ -17,7 +17,7 @@ import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
 import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} from './transcription-limits.mjs';
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
-import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,transaction} from './community.mjs';
+import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
@@ -194,6 +194,20 @@ const server=createServer(async(req,res)=>{
    if(i.source)safeSourceUrl(i.source);
    const game=await getVisibleGame(i.game,p.id);if(!game)return json(res,404,{error:'Game not found'});if(game.scope==='community'&&!i.licenseGranted)return json(res,400,{error:'Confirm the CC BY-SA grant for your original community contribution.'});await requireEntitlement(p);if(!config(p).key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const id=await enqueue(p.id,i.game,'ingestion',{path:i.path,source:i.source||'',text:i.text||'',fetchSource:!!i.fetchSource,licenseGranted:game.scope==='community'&&!!i.licenseGranted});return json(res,202,{id});
   }
+ if(path==='/api/studio/edit'&&method==='POST'){
+  const i=z.object({
+   game:gameIdSchema,
+   path:documentPathSchema,
+   markdown:z.string().min(1).max(120000).refine(value=>value.trim().length>0,{message:'Document text cannot be empty.'}),
+   summary:z.string().trim().max(1000).optional().default(''),
+   source:z.string().trim().max(2000).optional().default(''),
+   baseRevision:z.number().int().min(1).max(2147483647),
+   authorized:z.literal(true),
+   licenseGranted:z.boolean().optional(),
+  }).refine(x=>!x.source||/^https:\/\//.test(x.source),{message:'Only public HTTPS source URLs are supported.'}).parse(await body(req));
+  if(i.source)safeSourceUrl(i.source);
+  return json(res,201,await submitDirectEdit(p.id,i.game,i));
+ }
  if(path.startsWith('/api/admin/')){if(!p.admin)return json(res,403,{error:'Admin only'});
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);

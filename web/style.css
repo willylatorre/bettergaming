@@ -100,3 +100,13 @@
 .studio .knowledge-doc-footer .stack>h3{font-size:14px}
 .file-input small{display:block;margin-top:6px;line-height:1.45}
 @media(max-width:800px){.studio{padding:22px 15px 50px}.studio-meta-grid,.studio-form-row{grid-template-columns:1fr}.studio-game-bar{align-items:stretch}.studio-game-meta{justify-content:space-between}.lookup-row{flex-direction:column}.studio-source{flex-direction:column;align-items:flex-start}}
+
+/* Direct document editing */
+.document-editor{margin-top:16px}
+.editor-heading{display:grid;gap:6px}
+.editor-back{margin-bottom:4px}
+.editor-heading h3{margin:0}
+.editor-path{margin:0;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.markdown-editor{font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;min-height:420px;tab-size:2}
+.document-editor .actions{flex-wrap:wrap}
+@media(max-width:760px){.markdown-editor{min-height:300px}}
