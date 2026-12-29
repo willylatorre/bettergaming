@@ -23,6 +23,7 @@ export function Header({signedIn=false}) {
       <a href="/games">Games</a>
       <a href="/#mcp">MCP</a>
       <a href="/#companion">Companion</a>
+      <a href="/pricing">Pricing</a>
     </nav>
     <div className="bg-header-actions">
       <a className="bg-github" href={repository} aria-label="BetterGaming on GitHub"><Github size={20}/></a>
@@ -104,9 +105,12 @@ export function Landing() {
         <div>
           <div className="bg-kicker"><span/> THE PERSONAL EXPERIENCE</div>
           <h2>Your game.<br/>Your next move.</h2>
-          <p>The hosted companion is where your game knowledge meets your progress, preferences and conversations. A paid experience for the web and, in development, native mobile.</p>
-          <a className="bg-button bg-button-primary" href="/app">Open the companion <ArrowRight size={18}/></a>
-          <p className="bg-trial-note">Currently private access. A limited free trial and subscriptions are planned.</p>
+          <p>The hosted companion is where your game knowledge meets your progress, preferences and conversations. Available on web now, with a native mobile app in development.</p>
+          <div className="bg-hero-actions">
+            <a className="bg-button bg-button-primary" href="/app">Open the companion <ArrowRight size={18}/></a>
+            <a className="bg-button bg-button-text" href="/pricing">Self-host vs hosted chat <ArrowUpRight size={16}/></a>
+          </div>
+          <p className="bg-trial-note">Free during early testing. Registration and paid plans are planned; no payment is required today.</p>
         </div>
         <div className="bg-companion-list">
           <div><span><MessageSquare size={22}/></span><div><h3>Personalized AI chat</h3><p>Answers informed by your game and current progress.</p></div></div>
@@ -115,7 +119,68 @@ export function Landing() {
         </div>
       </section>
     </main>
-    <footer className="bg-footer bg-container"><Wordmark/><span>Public project · Private preview</span><div><a href={repository + '/issues/11'}>Roadmap</a><a href={repository}>GitHub <ArrowUpRight size={14}/></a><a href="/sign-in">Sign in</a></div></footer>
+    <Footer/>
+  </div>;
+}
+
+function Footer() {
+  return <footer className="bg-footer bg-container"><Wordmark/><span>Public project · Hosted chat free during testing</span><div><a href="/pricing">Pricing &amp; chat</a><a href={repository + '/issues/11'}>Roadmap</a><a href={repository}>GitHub <ArrowUpRight size={14}/></a><a href="/sign-in">Sign in</a></div></footer>;
+}
+
+export function Pricing() {
+  return <div className="bg-landing">
+    <a className="bg-skip" href="#main-content">Skip to content</a>
+    <Header/>
+    <main id="main-content" className="bg-container">
+      <section className="bg-pricing-hero">
+        <div className="bg-kicker"><span/> SELF-HOST OR USE THE HOSTED COMPANION</div>
+        <h1>Two ways to use <em>BetterGaming.</em></h1>
+        <p>Run the open-source project yourself with your own model key, or use the hosted companion at bettergaming.dev. Public knowledge is open either way.</p>
+        <div className="bg-status-note"><Check size={15}/> The hosted companion is free during early testing.</div>
+      </section>
+      <section className="bg-section">
+        <div className="bg-feature-grid bg-pricing-grid">
+          <article className="bg-feature bg-plan-card">
+            <div className="bg-feature-icon"><Github size={22}/></div>
+            <div className="bg-kicker"><span/> OPEN SOURCE · SELF-HOST</div>
+            <h3>Run it yourself</h3>
+            <p>BetterGaming is open source under the MIT license, and published community knowledge is openly available. Run your own instance with your own OpenRouter API key.</p>
+            <ul className="bg-plan-list">
+              <li><Check size={15}/> Open source code and public community knowledge</li>
+              <li><Check size={15}/> Configure <code>OPENROUTER_API_KEY</code> and <code>DEPLOYMENT_MODE=self-hosted</code></li>
+              <li><Check size={15}/> No trials, quotas or hosted plan gates</li>
+            </ul>
+            <div className="bg-plan-actions">
+              <a className="bg-button bg-button-primary" href={docs}>Self-host setup <ArrowUpRight size={16}/></a>
+              <a className="bg-feature-link" href="/games">Browse community games <ArrowRight size={16}/></a>
+            </div>
+          </article>
+          <article className="bg-feature bg-plan-card">
+            <div className="bg-feature-icon"><MessageSquare size={22}/></div>
+            <div className="bg-kicker"><span/> HOSTED · BETTERGAMING.DEV</div>
+            <h3>Use the hosted companion</h3>
+            <p>Sign in with an account to chat about games with answers grounded in community knowledge plus your own progress and preferences. A native mobile app is in development.</p>
+            <ul className="bg-plan-list">
+              <li><Check size={15}/> Personalized AI chat for the web</li>
+              <li><Check size={15}/> Registration and paid plans are planned</li>
+              <li><Check size={15}/> Existing accounts can sign in today</li>
+            </ul>
+            <div className="bg-plan-actions">
+              <a className="bg-button bg-button-primary" href="/sign-in">Sign in to chat <ArrowRight size={16}/></a>
+              <a className="bg-feature-link" href="/games">Explore public knowledge <ArrowRight size={16}/></a>
+            </div>
+          </article>
+        </div>
+      </section>
+      <section className="bg-section bg-pricing-status">
+        <div className="bg-section-heading">
+          <div><div className="bg-kicker"><span/> CURRENT STATUS</div><h2>Free while we test things out.</h2></div>
+          <p>No checkout, subscription or card is required today. We will announce pricing and public registration before charging anyone.</p>
+        </div>
+        <p className="bg-open-note">Public knowledge, game pages, JSON exports and the community MCP endpoint remain free and need no account. <a href="/games">Browse games</a> or <a href={repository + '/blob/main/docs/mcp.md'}>read the MCP docs</a>.</p>
+      </section>
+    </main>
+    <Footer/>
   </div>;
 }
 

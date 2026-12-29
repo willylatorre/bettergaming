@@ -4,6 +4,8 @@ import { routeForPath, postLoginDestination, safeReturnPath, signInUrl } from '.
 
 test('public landing has its own route', () => {
   assert.equal(routeForPath('/'), 'landing');
+  assert.equal(routeForPath('/pricing'), 'pricing');
+  assert.equal(routeForPath('/pricing/'), 'pricing');
 });
 test('private workspace and OAuth routes are distinct', () => {
   assert.equal(routeForPath('/app'), 'workspace');
