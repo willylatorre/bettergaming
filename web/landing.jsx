@@ -21,6 +21,7 @@ export function Header({signedIn=false}) {
     <Wordmark/>
     <nav aria-label="Main navigation">
       <a href="/games">Games</a>
+      <a href="/submissions">Submissions</a>
       <a href="/#mcp">MCP</a>
       <a href="/#companion">Companion</a>
       <a href="/pricing">Pricing</a>

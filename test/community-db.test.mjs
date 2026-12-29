@@ -7,7 +7,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  const {db,query,init,enqueue}=await import('../server/store.mjs');
  const {retryIngestionJob,jobLimits}=await import('../server/job-limits.mjs');
  const {reserveTranscription,releaseTranscription}=await import('../server/transcription-limits.mjs');
- const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
+ const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,mergeDocument,transaction,publicGames,submitProposal,listProposals,voteProposal,reviewProposal}=await import('../server/community.mjs');
  const {communityExport}=await import('../server/community-export.mjs');
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
  const {createKnowledgeServer}=await import('../server/knowledge.mjs');
@@ -189,9 +189,50 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   const deleted=await deleteManualMemoryItem(alice,local.id,editedItem.id);
   assert.equal(deleted.items.find(item=>item.id===editedItem.id).status,'superseded');
   assert.ok(!(await storedMemoryContext(alice,local.id)).items.some(item=>item.content==='Use Rain and Fina'));
-  
-  
-  
+
+  // Visitor contributions: signed-in proposals, votes, AI-ready review and stale-safe merge.
+  const currentGuide=(await query('SELECT markdown,revision FROM documents WHERE game_id=$1 AND path=$2',[community.id,'guide.md'])).rows[0];
+  const beforeProposal=(await communityExport(community.id)).documents.find(d=>d.path==='guide.md');
+  await assert.rejects(submitProposal(bob,local.id,{kind:'note',path:'guide.md',note:'Private leak',licenseGranted:true}),/Game not found/);
+  await assert.rejects(submitProposal(bob,community.id,{kind:'edit',path:'guide.md',baseRevision:currentGuide.revision,markdown:'No license',licenseGranted:false}),/CC BY-SA/);
+  await assert.rejects(submitProposal(bob,community.id,{kind:'edit',path:'guide.md',baseRevision:1,markdown:'Stale',licenseGranted:true}),/Document changed/);
+  const visitorEdit=await submitProposal(bob,community.id,{kind:'edit',path:'guide.md',baseRevision:currentGuide.revision,markdown:'Visitor edited guide',summary:'Fix visitor detail',source:'https://example.com/visitor-source',licenseGranted:true});
+  assert.equal(visitorEdit.status,'pending');
+  assert.equal((await communityExport(community.id)).documents.find(d=>d.path==='guide.md').markdown,beforeProposal.markdown);
+  const duplicateEdit=await submitProposal(bob,community.id,{kind:'edit',path:'guide.md',baseRevision:currentGuide.revision,markdown:'Visitor edited guide',summary:'Duplicate',licenseGranted:true});
+  assert.equal(duplicateEdit.id,visitorEdit.id);assert.equal(duplicateEdit.duplicate,true);
+  const visitorNote=await submitProposal(alice,community.id,{kind:'note',path:'guide.md',note:'Clarify this step',quotedText:'Directly edited guide',source:'https://example.com/note',licenseGranted:true});
+  const visitorReport=await submitProposal(alice,community.id,{kind:'report',path:'guide.md',reason:'outdated',note:'This looks stale',quotedText:'old claim',source:'https://example.com/report'});
+  const pendingPublic=await listProposals({gameId:community.id,viewerId:bob});
+  assert.equal(pendingPublic.length,3);
+  assert.ok(pendingPublic.every(p=>p.status==='pending'&&p.author!=='bob@example.com'&&p.author!=='alice@example.com'));
+  assert.ok(!pendingPublic.some(p=>p.game_id===local.id));
+  const voterAlicesVote=await voteProposal(bob,visitorEdit.id,1);
+  assert.equal(voterAlicesVote.upvotes,1);assert.equal(voterAlicesVote.myVote,1);
+  const downVote=await voteProposal(alice,visitorEdit.id,-1);
+  assert.equal(downVote.upvotes,1);assert.equal(downVote.downvotes,1);
+  assert.equal((await listProposals({gameId:community.id,viewerId:bob})).find(p=>p.id===visitorEdit.id).my_vote,1);
+  assert.equal((await voteProposal(bob,visitorEdit.id,0)).myVote,0);
+  await assert.rejects(voteProposal(bob,visitorEdit.id,2),/Invalid vote/);
+  await assert.rejects(reviewProposal(visitorEdit.id,bob,'approve'),/Admin only/);
+  const approvedEdit=await reviewProposal(visitorEdit.id,admin,'approve');
+  assert.deepEqual(approvedEdit,{status:'approved',revision:currentGuide.revision+1});
+  assert.equal((await communityExport(community.id)).documents.find(d=>d.path==='guide.md').markdown,'Visitor edited guide');
+  const mergedRevision=(await query('SELECT kind,actor_id,contributor_id,summary,provenance FROM document_revisions WHERE game_id=$1 AND path=$2 AND revision=$3',[community.id,'guide.md',currentGuide.revision+1])).rows[0];
+  assert.equal(mergedRevision.kind,'ingestion');assert.equal(mergedRevision.actor_id,admin);assert.equal(mergedRevision.contributor_id,bob);assert.match(mergedRevision.summary,/Fix visitor detail/);assert.equal(mergedRevision.provenance.method,'visitor-proposal');
+  assert.equal((await listProposals({gameId:community.id})).length,2);
+  const approvedNote=await reviewProposal(visitorNote.id,admin,'approve');assert.equal(approvedNote.status,'approved');
+  assert.equal((await communityExport(community.id)).documents.find(d=>d.path==='guide.md').markdown,'Visitor edited guide');
+  assert.equal((await reviewProposal(visitorReport.id,admin,'reject')).status,'rejected');
+  const secondEdit=await submitProposal(alice,community.id,{kind:'edit',path:'guide.md',baseRevision:currentGuide.revision+1,markdown:'Second visitor edit',summary:'Second',licenseGranted:true});
+  const laterDirect=await submitDirectEdit(alice,community.id,{path:'guide.md',markdown:'Direct update first',summary:'Newer direct edit',baseRevision:currentGuide.revision+1,licenseGranted:true});
+  await reviewContribution(laterDirect.id,admin,'approve',{licenseVerified:true});
+  assert.deepEqual(await reviewProposal(secondEdit.id,admin,'approve'),{status:'stale'});
+  assert.equal((await communityExport(community.id)).documents.find(d=>d.path==='guide.md').markdown,'Direct update first');
+  assert.equal((await query('SELECT status FROM knowledge_proposals WHERE id=$1',[secondEdit.id])).rows[0].status,'stale');
+  const allAdminProposals=await listProposals({viewerId:admin,includeAll:true});
+  assert.ok(allAdminProposals.some(p=>p.status==='approved')&&allAdminProposals.some(p=>p.status==='rejected')&&allAdminProposals.some(p=>p.status==='stale'));
+
   assert.ok(!publicIds.includes(local.id));assert.ok(publicIds.includes('final-fantasy-resonance'));
  }finally{await db.end();}
 });

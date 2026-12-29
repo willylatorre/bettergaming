@@ -1,5 +1,5 @@
 const limitError=message=>Object.assign(Error(message),{status:429});
-const defaults={ingestion:20,memory:100,gap:100};
+const defaults={ingestion:20,memory:100,gap:100,proposal:20};
 function envLimit(key,fallback,max){
  const n=Number(process.env[key]);return Number.isInteger(n)&&n>0&&n<=max?n:fallback;
 }
@@ -16,7 +16,7 @@ export async function checkJobAdmission(sql,player,kind,{retry=false}={}){
  count(*) FILTER(WHERE player_id=$1 AND kind=$2 AND created_at>now()-interval '24 hours')::int AS daily,
  count(*) FILTER(WHERE player_id=$1 AND status IN ('queued','running'))::int AS pending,
  count(*) FILTER(WHERE status IN ('queued','running'))::int AS global
- FROM jobs WHERE kind IN ('ingestion','memory','gap')`,[player,kind])).rows[0];
+ FROM jobs WHERE kind IN ('ingestion','memory','gap','proposal')`,[player,kind])).rows[0];
  if(!retry&&counts.daily>=limits.daily)throw limitError('Daily knowledge processing limit reached. Try again tomorrow.');
  if(counts.pending>=limits.pending||counts.global>=limits.global)throw limitError('Knowledge processing queue is full. Try again later.');
  return limits;
