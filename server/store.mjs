@@ -16,6 +16,10 @@ export async function init(){
    await query("UPDATE games SET logo=$1 WHERE id=$2 AND logo=''",['https://www.jp.square-enix.com/tgs26/assets/img/FFRS-02_Z1e5noS.webp',dir.name]);
    for(const [url,title] of [['https://ffresonance.wiki/','FF Resonance Wiki'],['https://mgn.gg/ffresonance/','MGN guides'],['https://srpgguides.com/final-fantasy-resonance/','SRPG Guides'],['https://vi.ki/ffresonance/','Vi.ki Final Fantasy Resonance wiki'],['https://game8.co/games/Final-Fantasy-Resonance','Game8 Final Fantasy Resonance guide'],['https://www.rpgsite.net/guide/21486-final-fantasy-resonance-walkthrough-100-items-all-achievements-tablet-shards-step-by-step-guide','RPG Site 100% walkthrough'],['https://primagames.com/tips/best-builds-tier-list-in-final-fantasy-resonance','Prima Games build tier list']])await query('INSERT INTO knowledge_hubs(id,game_id,url,title) SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM knowledge_hub_removals WHERE game_id=$2 AND url=$3) ON CONFLICT DO NOTHING',[randomUUID(),dir.name,url,title]);
   }
+  if(dir.name==='phantom-blade-zero'){
+   await query("UPDATE games SET logo=$1 WHERE id=$2 AND logo=''",['https://static0.fextralifeimages.com/file/phantomblade0/logo.png?v=1790624123',dir.name]);
+   for(const [url,title] of [['https://phantombladezero.wiki.fextralife.com/Phantom_Blade_Zero_Wiki','Phantom Blade Zero Wiki'],['https://phantombladezero.wiki.fextralife.com/Combat','Fextralife Combat guide'],['https://phantombladezero.wiki.fextralife.com/Game_Progress_Route','Fextralife Game Progress Route']])await query('INSERT INTO knowledge_hubs(id,game_id,url,title) SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM knowledge_hub_removals WHERE game_id=$2 AND url=$3) ON CONFLICT DO NOTHING',[randomUUID(),dir.name,url,title]);
+  }
   for(const file of await readdir(gameRoot,{recursive:true,withFileTypes:true})){
    if(!file.isFile()||!file.name.endsWith('.md'))continue;
    const pathname=file.parentPath+'/'+file.name,relative=relativePath(fileURLToPath(gameRoot),pathname);
