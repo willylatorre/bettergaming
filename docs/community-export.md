@@ -1,0 +1,25 @@
+# Community knowledge snapshot API
+
+The public community catalog is available at `GET /api/community/games`.
+Each published game has a downloadable, versioned JSON snapshot at
+`GET /api/community/games/{game-id}/export`, also linked from its page in the
+community library. This endpoint does not require a user session or subscription.
+
+`curl -f https://bettergaming.dev/api/community/games/final-fantasy-resonance/export -o resonance.json`
+
+Version 1 includes game metadata, Markdown documents (relative path, revision,
+last updated time, SHA-256 of UTF-8 Markdown), prioritized KnowledgeHub links,
+and approved source bookmarks. The final SHA-256 covers the compact
+JSON.stringify representation of all preceding fields; unchanged database
+content produces the same snapshot. It is not a cryptographic signature.
+
+The database query selects only published community games. Private libraries,
+pending contributions, review notes, chats, user identifiers, and logos are
+intentionally excluded. Documents can contain source attribution and caveats;
+a bookmark is not independent verification. Review source permissions before
+redistributing. The export's license is currently null: no redistribution
+license has been chosen. Public access does not confer a license to reuse or
+redistribute third-party content.
+
+For live agent retrieval, use the read-only MCP service at `/mcp` via OAuth
+(see README). The JSON snapshot is independent of the hosted chat application.

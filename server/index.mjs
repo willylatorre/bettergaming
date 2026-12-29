@@ -11,6 +11,7 @@ import { config,chat,defaultModel,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
+import {communityExport} from './community-export.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,reviewContribution} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
@@ -37,6 +38,12 @@ const server=createServer(async(req,res)=>{
  if(!path.startsWith('/api/'))return staticFile(req,res,path);
  if(method!=='GET' && req.headers.origin && req.headers.origin!==origin && !(process.env.NODE_ENV!=='production'&&req.headers.origin==='http://localhost:5173'))return json(res,403,{error:'Origin not allowed'});
  if(path==='/api/community/games'&&method==='GET')return json(res,200,(await query('SELECT '+gameFields+', (SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count FROM games g WHERE '+publicGames+' ORDER BY title')).rows);
+ const exportGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)\/export$/);
+ if(exportGame&&method==='GET'){
+  const snapshot=await communityExport(exportGame[1]);if(!snapshot)return json(res,404,{error:'Game not found'});
+  res.setHeader('Content-Disposition','attachment; filename="bettergaming-'+snapshot.game.id+'.json"');
+  return json(res,200,snapshot);
+ }
  const publicGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)$/);
  if(publicGame&&method==='GET'){
   const id=publicGame[1],game=(await query('SELECT '+gameFields+' FROM games g WHERE g.id=$1 AND '+publicGames,[id])).rows[0];if(!game)return json(res,404,{error:'Game not found'});

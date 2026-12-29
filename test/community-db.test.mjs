@@ -6,6 +6,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  process.env.DATABASE_URL=process.env.TEST_DATABASE_URL;
  const {db,query,init}=await import('../server/store.mjs');
  const {createGame,getVisibleGame,submitLink,reviewContribution,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
+ const {communityExport}=await import('../server/community-export.mjs');
  const admin=randomUUID(),alice=randomUUID(),bob=randomUUID();
  try{
   await query((await readFile(new URL('../server/schema.sql',import.meta.url),'utf8')).split('-- Existing seeded knowledge')[0]);
@@ -21,6 +22,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   const community=await createGame(alice,{...input,scope:'community'});
   assert.ok(await getVisibleGame(local.id,alice));assert.equal(await getVisibleGame(local.id,bob),undefined);
   assert.equal(await getVisibleGame(community.id,bob),undefined);
+  assert.equal(await communityExport(local.id),null);assert.equal(await communityExport(community.id),null);
   const gameJob=(await query("SELECT id FROM jobs WHERE game_id=$1 AND kind='game'",[community.id])).rows[0];
   await assert.rejects(reviewContribution(gameJob.id,bob,'approve'),/Admin only/);
   await reviewContribution(gameJob.id,admin,'approve');assert.ok(await getVisibleGame(community.id,bob));
@@ -32,6 +34,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.equal((await query('SELECT * FROM knowledge_sources WHERE game_id=$1',[community.id])).rowCount,0);
   const duplicate=await submitLink(bob,community.id,{url:'https://example.com/guide',title:'Duplicate'});
   assert.equal(source.id,duplicate.id);
+  assert.equal((await communityExport(community.id)).sources.length,0);
   await reviewContribution(source.id,admin,'approve');
   assert.equal((await query('SELECT * FROM knowledge_sources WHERE game_id=$1',[community.id])).rowCount,1);
   const hub=await submitLink(alice,community.id,{url:'https://example.com/hub',title:'Hub'},'hub');
@@ -41,7 +44,9 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   const review=randomUUID(),proposal={path:'guide.md',markdown:'New guide',before:'',baseRevision:0,summary:'Guide'};
   await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','review','{}',$4)",[review,alice,community.id,JSON.stringify(proposal)]);
   assert.equal((await query('SELECT * FROM documents WHERE game_id=$1',[community.id])).rowCount,0);
+  assert.equal((await communityExport(community.id)).documents.length,0);
   await reviewContribution(review,admin,'approve');
+  const snapshot=await communityExport(community.id);assert.equal(snapshot.documents[0].markdown,'New guide');assert.equal(snapshot.sources[0].url,'https://example.com/guide');assert.equal(snapshot.knowledgeHubs[0].url,'https://example.com/hub');assert.doesNotMatch(JSON.stringify(snapshot),new RegExp(alice));
   assert.equal((await query('SELECT markdown FROM documents WHERE game_id=$1',[community.id])).rows[0].markdown,'New guide');
   await assert.rejects(transaction(sql=>mergeDocument(sql,{game_id:community.id},proposal)),/Document changed/);
   const publicIds=(await query('SELECT id FROM games g WHERE '+publicGames)).rows.map(r=>r.id);
