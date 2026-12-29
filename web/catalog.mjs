@@ -8,3 +8,22 @@ export function filterGames(games,{search='',genres=[],sort='newest'}={}){
  });
 }
 export function releaseLabel(date){return date?new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(date+'T00:00:00Z')):'Unknown';}
+
+export function documentLabel(path){
+ const name=path.split('/').at(-1).replace(/\.md$/i,'');
+ return name.toLowerCase()==='index'?'Overview':name.replace(/[-_]+/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
+}
+export function documentGroups(docs){
+ const groups=new Map();
+ for(const doc of docs){
+  const parts=doc.path.split('/'),category=parts.length>1?parts[0]:'';
+  if(!groups.has(category))groups.set(category,[]);
+  groups.get(category).push(doc);
+ }
+ return [...groups].sort(([a],[b])=>a.localeCompare(b)).map(([key,documents])=>({key,label:key?documentLabel(key):'Overview',documents:documents.sort((a,b)=>a.path.localeCompare(b.path))}));
+}
+export function initialDocument(docs,hash=''){
+ let requested;
+ try{requested=new URLSearchParams(hash.replace(/^#/, '')).get('doc')}catch{}
+ return docs.find(d=>d.path===requested)?.path||docs.find(d=>d.path==='index.md')?.path||docs[0]?.path||'';
+}
