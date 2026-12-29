@@ -41,7 +41,7 @@ const server=createServer(async(req,res)=>{
  }
  if(!path.startsWith('/api/'))return staticFile(req,res,path);
  if(method!=='GET' && req.headers.origin && req.headers.origin!==origin && !(process.env.NODE_ENV!=='production'&&req.headers.origin==='http://localhost:5173'))return json(res,403,{error:'Origin not allowed'});
- if(path==='/api/community/games'&&method==='GET')return json(res,200,(await query('SELECT '+gameFields+', (SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count FROM games g WHERE '+publicGames+' ORDER BY title')).rows);
+ if(path==='/api/community/games'&&method==='GET')return json(res,200,(await query('SELECT '+gameFields+', (SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count FROM games g WHERE '+publicGames+' ORDER BY g.release_date DESC NULLS LAST,g.title')).rows);
  const exportGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)\/export$/);
  if(exportGame&&method==='GET'){
   const snapshot=await communityExport(exportGame[1]);if(!snapshot)return json(res,404,{error:'Game not found'});
@@ -59,9 +59,15 @@ const server=createServer(async(req,res)=>{
  if(path==='/api/settings'&&method==='POST'){
   const i=z.object({key:z.string().max(300).optional(),chatModel:safeModel,processingModel:safeModel}).parse(await body(req));await query('UPDATE players SET encrypted_key=COALESCE($1,encrypted_key),chat_model=$2,processing_model=$3 WHERE id=$4',[i.key?encrypt(i.key):null,i.chatModel,i.processingModel,p.id]);return json(res,200,{ok:true});
  }
- if(path==='/api/games'&&method==='GET')return json(res,200,(await query("SELECT "+gameFields+",COALESCE(pg.progress,'') AS progress FROM games g LEFT JOIN player_games pg ON g.id=pg.game_id AND pg.player_id=$1 WHERE "+visibleGames+" ORDER BY title",[p.id])).rows);
+ if(path==='/api/games'&&method==='GET')return json(res,200,(await query("SELECT "+gameFields+",COALESCE(pg.progress,'') AS progress,(pg.player_id IS NOT NULL) AS in_library FROM games g LEFT JOIN player_games pg ON g.id=pg.game_id AND pg.player_id=$1 WHERE "+visibleGames+" ORDER BY title",[p.id])).rows);
  if(path==='/api/games'&&method==='POST'){
-  const i=z.object({id:gameIdSchema,title:z.string().trim().min(1).max(120),genre:z.string().max(120),description:z.string().max(500),scope:z.enum(['local','community']),logo:logoSchema.optional()}).parse(await body(req));return json(res,201,await createGame(p.id,i));
+  const i=z.object({id:gameIdSchema,title:z.string().trim().min(1).max(120),genre:z.string().max(120),description:z.string().max(500),scope:z.enum(['local','community']),logo:logoSchema.optional(),releaseDate:z.iso.date().optional()}).parse(await body(req));return json(res,201,await createGame(p.id,i));
+ }
+ const libraryRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/library$/);
+ if(libraryRoute&&method==='POST'){
+  const game=await getVisibleGame(gameIdSchema.parse(libraryRoute[1]),p.id);
+  if(!game||game.scope!=='community'||game.publication!=='published')return json(res,404,{error:'Game not found'});
+  await ensurePlayerGame(p.id,game.id);return json(res,200,{ok:true});
  }
  const historyRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/revisions$/);
  if(historyRoute){
