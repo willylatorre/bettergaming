@@ -8,6 +8,7 @@ import { db,query } from './store.mjs';
 import { randomUUID } from 'node:crypto';
 import { createKnowledgeServer } from './knowledge.mjs';
 import {googleProviderOptions,identityForSession,adminUsername,migratePlayerIdentity} from './identity.mjs';
+import {ensureOwnerEntitlement} from './entitlements.mjs';
 const origin=process.env.APP_ORIGIN||'http://localhost:3000';
 const google=googleProviderOptions();
 export const googleEnabled=!!google;
@@ -27,6 +28,7 @@ export async function initAuth(){
  if(!found?.id)throw Error('Unable to bootstrap admin identity');
  const bound=await query('INSERT INTO players(id,email,admin,auth_user_id,username) VALUES($1,$2,true,$3,$4) ON CONFLICT(email) DO UPDATE SET admin=true,auth_user_id=EXCLUDED.auth_user_id,username=COALESCE(EXCLUDED.username,players.username) WHERE players.auth_user_id IS NULL OR players.auth_user_id=EXCLUDED.auth_user_id RETURNING id',[randomUUID(),email,found.id,adminUsername()]);
  if(!bound.rowCount)throw Error('Admin email is bound to a different auth identity');
+ await ensureOwnerEntitlement(bound.rows[0].id);
 }
 export async function getPlayer(req){const session=await auth.api.getSession({headers:fromNodeHeaders(req.headers)});const id=identityForSession(session);if(!id)return null;return (await query('SELECT * FROM players WHERE auth_user_id=$1',[id])).rows[0]||null;}
 export const authNodeHandler=toNodeHandler(auth);

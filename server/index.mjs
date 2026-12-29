@@ -15,6 +15,7 @@ import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
 import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} from './transcription-limits.mjs';
+import {entitlementStatus,requireEntitlement,reserveChat} from './entitlements.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,transaction} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
@@ -55,6 +56,7 @@ const server=createServer(async(req,res)=>{
  }
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});
  if(path==='/api/me'&&method==='GET')return json(res,200,{email:p.email,username:p.username,admin:p.admin,googleEnabled,hasKey:!!(p.encrypted_key||process.env.OPENROUTER_API_KEY),chatModel:p.chat_model||process.env.CHAT_MODEL||defaultModel,processingModel:p.processing_model||process.env.PROCESSING_MODEL||defaultModel});
+ if(path==='/api/entitlements'&&method==='GET')return json(res,200,await entitlementStatus(p));
  if(path==='/api/models'&&method==='GET')return json(res,200,await listModels());
  if(path==='/api/settings'&&method==='POST'){
   const i=z.object({key:z.string().max(300).optional(),chatModel:safeModel,processingModel:safeModel}).parse(await body(req));await query('UPDATE players SET encrypted_key=COALESCE($1,encrypted_key),chat_model=$2,processing_model=$3 WHERE id=$4',[i.key?encrypt(i.key):null,i.chatModel,i.processingModel,p.id]);return json(res,200,{ok:true});
@@ -106,8 +108,8 @@ const server=createServer(async(req,res)=>{
   if(action==='documents'&&method==='GET')return json(res,200,(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[game])).rows);
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));await query('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4',[i.memory,i.progress,p.id,game]);return json(res,200,{ok:true});}
   if(action==='chat'&&method==='POST'){
-   const i=z.object({message:z.string().trim().min(1).max(12000)}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'Add your OpenRouter API key in Settings.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
-   try{await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3)",[p.id,game,i.message]);const history=(await query('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 20',[p.id,game])).rows.reverse();
+   const i=z.object({message:z.string().trim().min(1).max(12000),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'Add your OpenRouter API key in Settings.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
+   try{await reserveChat(p,game,i.requestId);await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3)",[p.id,game,i.message]);const history=(await query('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 20',[p.id,game])).rows.reverse();
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
    res.once('close',onClose);
    try{
@@ -138,9 +140,10 @@ const server=createServer(async(req,res)=>{
  const ownGap=path.match(/^\/api\/studio\/gaps\/([a-f0-9-]{36})$/);
  if(ownGap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,ownGap[1],p.id]);return json(res,200,{ok:true});}
  const retry=path.match(/^\/api\/studio\/jobs\/([a-f0-9-]{36})\/retry$/);
- if(retry&&method==='POST'){await transaction(async sql=>{const job=(await sql("SELECT * FROM jobs WHERE id=$1 AND player_id=$2 AND kind='ingestion' AND status='failed' FOR UPDATE",[retry[1],p.id])).rows[0];if(!job)throw Object.assign(Error('Failed job not found'),{status:404});await retryIngestionJob(sql,job);});return json(res,200,{ok:true});}
+ if(retry&&method==='POST'){await requireEntitlement(p);await transaction(async sql=>{const job=(await sql("SELECT * FROM jobs WHERE id=$1 AND player_id=$2 AND kind='ingestion' AND status='failed' FOR UPDATE",[retry[1],p.id])).rows[0];if(!job)throw Object.assign(Error('Failed job not found'),{status:404});await retryIngestionJob(sql,job);});return json(res,200,{ok:true});}
   if(path==='/api/studio/transcribe'&&method==='POST'){
    if(!process.env.TRANSCRIPTION_URL)return json(res,503,{error:'Configure TRANSCRIPTION_URL and TRANSCRIPTION_API_KEY on the server to enable audio transcription.'});
+   await requireEntitlement(p,'transcription');
    validateTranscriptionHeaders(req.headers);
    const reservation=await reserveTranscription(p.id);
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
@@ -155,7 +158,7 @@ const server=createServer(async(req,res)=>{
    }finally{res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Transcription reservation cleanup failed'));}
 
   }
-  if(path==='/api/studio/ingest'&&method==='POST'){const i=z.object({game:gameIdSchema,path:z.union([documentPathSchema,z.literal('auto')]),source:z.url().max(2000).refine(x=>/^https:\/\//.test(x)),text:z.string().trim().max(120000).optional(),fetchSource:z.boolean().optional(),licenseGranted:z.boolean().optional(),authorized:z.literal(true)}).refine(x=>x.fetchSource||x.text?.length>=20,{message:'Add authorized notes or select fetch from URL.'}).parse(await body(req));safeSourceUrl(i.source);const game=await getVisibleGame(i.game,p.id);if(!game)return json(res,404,{error:'Game not found'});if(game.scope==='community'&&!i.licenseGranted)return json(res,400,{error:'Confirm the CC BY-SA grant for your original community contribution.'});if(!config(p).key)return json(res,400,{error:'Configure OpenRouter first.'});const id=await enqueue(p.id,i.game,'ingestion',{path:i.path,source:i.source,text:i.text||'',fetchSource:!!i.fetchSource,licenseGranted:game.scope==='community'&&!!i.licenseGranted});return json(res,202,{id});}
+  if(path==='/api/studio/ingest'&&method==='POST'){const i=z.object({game:gameIdSchema,path:z.union([documentPathSchema,z.literal('auto')]),source:z.url().max(2000).refine(x=>/^https:\/\//.test(x)),text:z.string().trim().max(120000).optional(),fetchSource:z.boolean().optional(),licenseGranted:z.boolean().optional(),authorized:z.literal(true)}).refine(x=>x.fetchSource||x.text?.length>=20,{message:'Add authorized notes or select fetch from URL.'}).parse(await body(req));safeSourceUrl(i.source);const game=await getVisibleGame(i.game,p.id);if(!game)return json(res,404,{error:'Game not found'});if(game.scope==='community'&&!i.licenseGranted)return json(res,400,{error:'Confirm the CC BY-SA grant for your original community contribution.'});await requireEntitlement(p);if(!config(p).key)return json(res,400,{error:'Configure OpenRouter first.'});const id=await enqueue(p.id,i.game,'ingestion',{path:i.path,source:i.source,text:i.text||'',fetchSource:!!i.fetchSource,licenseGranted:game.scope==='community'&&!!i.licenseGranted});return json(res,202,{id});}
  if(path.startsWith('/api/admin/')){if(!p.admin)return json(res,403,{error:'Admin only'});
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
@@ -165,6 +168,6 @@ const server=createServer(async(req,res)=>{
   if(j&&method==='POST'){const input=z.object({licenseVerified:z.boolean().optional()}).parse(await body(req));await reviewContribution(j[1],p.id,j[2],input);return json(res,200,{ok:true});}
  }
  return json(res,404,{error:'Not found'});
- }catch(e){if(res.headersSent){res.end();return;}if(e instanceof z.ZodError)return json(res,400,{error:e.issues.map(x=>x.message).join('; ')});console.error(e.message);json(res,e.status||500,{error:e.status?e.message:'Request failed. Check server logs.'});}
+ }catch(e){if(res.headersSent){res.end();return;}if(e instanceof z.ZodError)return json(res,400,{error:e.issues.map(x=>x.message).join('; ')});console.error(e.message);json(res,e.status||500,{error:e.status?e.message:'Request failed. Check server logs.',...(e.code?{code:e.code}:{})});}
 });
 server.listen(port,'0.0.0.0',()=>console.log('BetterGaming listening on '+port));
