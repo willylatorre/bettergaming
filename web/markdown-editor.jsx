@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Bold, Code2, Heading2, Italic, Link2, List, ListOrdered, Pilcrow, Quote, Redo2, Undo2 } from 'lucide-react';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { RichTextPlugin } from '@lexical/react/LexicalRichTextPlugin';
@@ -97,8 +97,21 @@ function EditorToolbar() {
   );
 }
 
-export function MarkdownEditor({ value = '', onChange, ariaLabel = 'Document Markdown', placeholder = 'Write Markdown…' }) {
+function ExternalValuePlugin({ value, lastValue }) {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => {
+    if (value === lastValue.current) return;
+    lastValue.current = value;
+    editor.update(() => {
+      $convertFromMarkdownString(value || '', TRANSFORMERS, undefined, true);
+    }, { discrete: true });
+  }, [editor, value, lastValue]);
+  return null;
+}
+
+export function MarkdownEditor({ value = '', onChange, ariaLabel = 'Document Markdown', placeholder = 'Write Markdown…', className = '' }) {
   const initialValue = useRef(value);
+  const lastValue = useRef(value);
   const initialConfig = useMemo(() => ({
     namespace: 'BetterGamingMarkdownEditor',
     nodes: [HeadingNode, QuoteNode, ListNode, ListItemNode, CodeNode, LinkNode, AutoLinkNode],
@@ -111,14 +124,16 @@ export function MarkdownEditor({ value = '', onChange, ariaLabel = 'Document Mar
     },
   }), []);
 
-  const handleChange = useCallback((editorState, editor) => {
+  const handleChange = useCallback((editorState) => {
     editorState.read(() => {
-      onChange?.($convertToMarkdownString(TRANSFORMERS, undefined, true));
+      const markdown = $convertToMarkdownString(TRANSFORMERS, undefined, true);
+      lastValue.current = markdown;
+      onChange?.(markdown);
     });
   }, [onChange]);
 
   return (
-    <div className="markdown-editor-shell">
+    <div className={'markdown-editor-shell ' + className}>
       <LexicalComposer initialConfig={initialConfig}>
         <EditorToolbar />
         <div className="markdown-editor-surface">
@@ -135,6 +150,7 @@ export function MarkdownEditor({ value = '', onChange, ariaLabel = 'Document Mar
           />
         </div>
         <HistoryPlugin />
+        <ExternalValuePlugin value={value} lastValue={lastValue} />
         <MarkdownShortcutPlugin transformers={TRANSFORMERS} />
         <OnChangePlugin
           ignoreHistoryMergeTagChange={false}
