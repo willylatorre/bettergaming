@@ -29,3 +29,15 @@ ingestion up to the attempt cap.
 These controls bound the number of jobs, not total provider spend. Direct
 chat, search, transcription, review-only proposals, storage retention, and
 subscription entitlements need separate launch controls.
+
+## Authorized audio transcription
+
+Audio uploads require the explicit source permission checkbox (enforced by
+the server) and multipart content, limited to 25 MB. The configured
+transcription provider is optional. TRANSCRIPTION_DAILY_LIMIT defaults to 3
+attempts per account per rolling 24 hours; TRANSCRIPTION_MAX_ACTIVE defaults
+to 3 simultaneous requests globally, with one per account. A database
+reservation is released when the call returns, fails or disconnects. Old
+reservations expire from concurrency accounting after ten minutes. Uploads
+that fail still count against the daily attempt limit. No audio or
+transcript text is stored in the quota table.
