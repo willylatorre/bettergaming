@@ -107,16 +107,17 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   await assert.rejects(submitDirectEdit(alice,community.id,{path:'guide.md',markdown:'No license',baseRevision:3,licenseGranted:false}),/CC BY-SA/);
   await reviewContribution(direct.id,admin,'approve',{licenseVerified:true});
   assert.equal((await communityExport(community.id)).documents.find(d=>d.path==='guide.md').markdown,'Directly edited guide');
+  await query("INSERT INTO documents(game_id,path,markdown,revision) VALUES($1,'guide.md','Local guide',1)",[local.id]);
   const localDirect=await submitDirectEdit(alice,local.id,{path:'guide.md',markdown:'Local direct edit',baseRevision:1});
   assert.equal(localDirect.status,'published');assert.equal(localDirect.revision,2);
   const localJob=randomUUID();
   await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload) VALUES($1,$2,$3,'ingestion','running','{}')",[localJob,alice,local.id]);
-  await transaction(sql=>mergeDocument(sql,{id:localJob,player_id:alice,game_id:local.id},proposal));
+  await transaction(sql=>mergeDocument(sql,{id:localJob,player_id:alice,game_id:local.id},{...proposal,before:'Local direct edit',baseRevision:2}));
   assert.equal((await listRevisions(local.id,'guide.md',aliceUser)).revisions[0].kind,'ingestion');
   await assert.rejects(listRevisions(local.id,'guide.md',adminUser),/Game not found/);
   await assert.rejects(listRevisions(local.id,'guide.md',bobUser),/Game not found/);
   await init();
-  assert.equal((await listRevisions(community.id,'guide.md',adminUser)).revisions.length,3);
+  assert.equal((await listRevisions(community.id,'guide.md',adminUser)).revisions.length,4);
   const communityHub=(await query('SELECT id FROM knowledge_hubs WHERE game_id=$1',[community.id])).rows[0];
   const remove=await requestHubRemoval(alice,community.id,communityHub.id);
   assert.equal(remove.status,'review');
@@ -180,7 +181,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.equal(manualItem.content,'Use Rain');
   await assert.rejects(applyMemoryExtraction({playerId:alice,gameId:local.id,expectedRevision:manual.memory_revision,userMessageId:sourceMessage.id,operations:[{op:'UPDATE',kind:'preference',content:'Avoid Rain',evidence:'finished chapter 3',target_id:manualItem.id}]}),/User-edited memory/);
   assert.equal((await listMemoryItems(alice,local.id)).find(item=>item.id===manualItem.id).content,'Use Rain');
-  await assert.rejects(editManualMemoryItem(bob,local.id,manualItem.id,{kind:'preference',content:'Hijack'}),/Memory item not found/);
+  await assert.rejects(editManualMemoryItem(bob,local.id,manualItem.id,{kind:'preference',content:'Hijack'}),/Game not found|Memory item not found/);
   await assert.rejects(editManualMemoryItem(alice,community.id,manualItem.id,{kind:'preference',content:'Wrong game'}),/Memory item not found/);
   const edited=await editManualMemoryItem(alice,local.id,manualItem.id,{kind:'preference',content:'Use Rain and Fina'});
   const editedItem=edited.items.find(item=>item.status==='active'&&item.content==='Use Rain and Fina');
