@@ -14,6 +14,7 @@ import {safeSourceUrl} from './source-fetch.mjs';
 import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
+import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} from './transcription-limits.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,transaction} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
@@ -140,12 +141,19 @@ const server=createServer(async(req,res)=>{
  if(retry&&method==='POST'){await transaction(async sql=>{const job=(await sql("SELECT * FROM jobs WHERE id=$1 AND player_id=$2 AND kind='ingestion' AND status='failed' FOR UPDATE",[retry[1],p.id])).rows[0];if(!job)throw Object.assign(Error('Failed job not found'),{status:404});await retryIngestionJob(sql,job);});return json(res,200,{ok:true});}
   if(path==='/api/studio/transcribe'&&method==='POST'){
    if(!process.env.TRANSCRIPTION_URL)return json(res,503,{error:'Configure TRANSCRIPTION_URL and TRANSCRIPTION_API_KEY on the server to enable audio transcription.'});
-   if(!req.headers['content-type']?.startsWith('multipart/form-data;'))return json(res,400,{error:'Audio upload must use multipart/form-data.'});
-   const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>25*1024*1024)return json(res,413,{error:'Audio upload exceeds 25 MB.'});chunks.push(c);}
-   const result=await fetch(process.env.TRANSCRIPTION_URL,{method:'POST',headers:{'Content-Type':req.headers['content-type'],...(process.env.TRANSCRIPTION_API_KEY?{Authorization:'Bearer '+process.env.TRANSCRIPTION_API_KEY}:{})},body:Buffer.concat(chunks),signal:AbortSignal.timeout(180000)});
-   if(!result.ok)return json(res,502,{error:'Transcription service returned '+result.status});
-   const parsed=await result.json();if(typeof parsed.text!=='string')return json(res,502,{error:'Transcription service returned no text.'});
-   return json(res,200,{text:parsed.text.slice(0,120000)});
+   validateTranscriptionHeaders(req.headers);
+   const reservation=await reserveTranscription(p.id);
+   const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
+   res.once('close',onClose);
+   try{
+    const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>25*1024*1024)return json(res,413,{error:'Audio upload exceeds 25 MB.'});chunks.push(c);}
+    if(abort.signal.aborted)return;
+    const result=await fetch(process.env.TRANSCRIPTION_URL,{method:'POST',headers:{'Content-Type':req.headers['content-type'],...(process.env.TRANSCRIPTION_API_KEY?{Authorization:'Bearer '+process.env.TRANSCRIPTION_API_KEY}:{})},body:Buffer.concat(chunks),signal:AbortSignal.any([abort.signal,AbortSignal.timeout(180000)])});
+    if(!result.ok)return json(res,502,{error:'Transcription service returned '+result.status});
+    const parsed=await result.json();if(typeof parsed.text!=='string')return json(res,502,{error:'Transcription service returned no text.'});
+    return json(res,200,{text:parsed.text.slice(0,120000)});
+   }finally{res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Transcription reservation cleanup failed'));}
+
   }
   if(path==='/api/studio/ingest'&&method==='POST'){const i=z.object({game:gameIdSchema,path:z.union([documentPathSchema,z.literal('auto')]),source:z.url().max(2000).refine(x=>/^https:\/\//.test(x)),text:z.string().trim().max(120000).optional(),fetchSource:z.boolean().optional(),authorized:z.literal(true)}).refine(x=>x.fetchSource||x.text?.length>=20,{message:'Add authorized notes or select fetch from URL.'}).parse(await body(req));safeSourceUrl(i.source);if(!await getVisibleGame(i.game,p.id))return json(res,404,{error:'Game not found'});if(!config(p).key)return json(res,400,{error:'Configure OpenRouter first.'});const id=await enqueue(p.id,i.game,'ingestion',{path:i.path,source:i.source,text:i.text||'',fetchSource:!!i.fetchSource});return json(res,202,{id});}
  if(path.startsWith('/api/admin/')){if(!p.admin)return json(res,403,{error:'Admin only'});

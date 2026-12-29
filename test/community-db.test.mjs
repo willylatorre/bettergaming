@@ -6,6 +6,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  process.env.DATABASE_URL=process.env.TEST_DATABASE_URL;
  const {db,query,init,enqueue}=await import('../server/store.mjs');
  const {retryIngestionJob,jobLimits}=await import('../server/job-limits.mjs');
+ const {reserveTranscription,releaseTranscription}=await import('../server/transcription-limits.mjs');
  const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
  const {communityExport}=await import('../server/community-export.mjs');
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
@@ -114,6 +115,12 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
    await query("UPDATE jobs SET status='failed',attempts=$2 WHERE id=$1",[id,jobLimits('ingestion').attempts]);
    await assert.rejects(transaction(async sql=>retryIngestionJob(sql,(await sql('SELECT * FROM jobs WHERE id=$1 FOR UPDATE',[id])).rows[0])),e=>e.status===429);
   }finally{if(oldLimit===undefined)delete process.env.JOB_DAILY_INGESTION;else process.env.JOB_DAILY_INGESTION=oldLimit;}
+  const claims=await Promise.allSettled([reserveTranscription(alice),reserveTranscription(alice)]);
+  assert.equal(claims.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(claims.find(r=>r.status==='rejected').reason.status,429);
+  await releaseTranscription(claims.find(r=>r.status==='fulfilled').value);
+  const nextClaim=await reserveTranscription(alice);await releaseTranscription(nextClaim);
+  
   
   
   assert.ok(!publicIds.includes(local.id));assert.ok(publicIds.includes('final-fantasy-resonance'));

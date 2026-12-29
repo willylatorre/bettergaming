@@ -113,3 +113,10 @@ CREATE TABLE IF NOT EXISTS knowledge_hub_removals (
 -- Model-backed jobs have bounded admissions and retry attempts.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS jobs_player_kind_created_idx ON jobs(player_id,kind,created_at);
+
+CREATE TABLE IF NOT EXISTS transcription_requests (
+ id uuid PRIMARY KEY, player_id uuid NOT NULL REFERENCES players(id),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS transcription_player_created_idx ON transcription_requests(player_id,created_at);
