@@ -16,7 +16,7 @@ function Wordmark() {
   return <a className="bg-wordmark" href="/" aria-label="BetterGaming home"><Mark/><span>bettergaming<span className="bg-domain">.dev</span></span></a>;
 }
 
-export function Header() {
+export function Header({signedIn=false}) {
   return <header className="bg-header bg-container">
     <Wordmark/>
     <nav aria-label="Main navigation">
@@ -26,43 +26,20 @@ export function Header() {
     </nav>
     <div className="bg-header-actions">
       <a className="bg-github" href={repository} aria-label="BetterGaming on GitHub"><Github size={20}/></a>
-      <a className="bg-button bg-button-small bg-button-outline" href="/sign-in">Sign in <ArrowUpRight size={15}/></a>
+      <a className="bg-button bg-button-small bg-button-outline" href={signedIn?"/app":"/sign-in"}>{signedIn?"My library":"Sign in"} <ArrowUpRight size={15}/> </a>
     </div>
   </header>;
 }
 
-function Preview() {
-  return <div className="bg-preview">
-    <div className="bg-window">
-      <div className="bg-window-top"><Mark/><span>BetterGaming</span><span className="bg-preview-label">Product preview</span></div>
-      <div className="bg-window-body">
-        <div className="bg-preview-sidebar" aria-hidden="true">
-          <span className="bg-mini-label">MY GAMES</span>
-          <div className="bg-mini-game"><span>FF</span><div>Final Fantasy<br/><small>Resonance</small></div></div>
-          <span className="bg-mini-label">WORKSPACE</span>
-          <div className="bg-mini-selected"><MessageSquare size={14}/> Chat</div>
-          <div><BookOpen size={14}/> Player memory</div>
-          <div><Database size={14}/> Knowledge</div>
-        </div>
-        <div className="bg-preview-chat">
-          <div className="bg-preview-chat-head"><span>Game companion</span><span><i/> Knowledge connected</span></div>
-          <div className="bg-question">Help me plan my next upgrade.</div>
-          <div className="bg-response">
-            <div className="bg-ai-icon"><Sparkles size={15}/></div>
-            <div><span className="bg-response-title">Let's find your next move.</span><p>I'll use your game progress and curated sources to narrow down what matters most.</p></div>
-          </div>
-          <div className="bg-progress-card">
-            <span className="bg-card-title">Your next steps <Layers3 size={15}/></span>
-            <div><span><Check size={13}/></span> Review your current setup</div>
-            <div><span className="bg-next-step">2</span> Explore available upgrades</div>
-            <div><span className="bg-next-step">3</span> Compare the best options</div>
-          </div>
-          <div className="bg-preview-input">Ask about your game… <span><ArrowUpRight size={14}/></span></div>
-        </div>
-      </div>
-    </div>
-    <div className="bg-preview-caption"><span><i/> Source-backed assistance</span><span>Illustrative conversation</span></div>
-  </div>;
+const PreviewUI=React.lazy(()=>import('./game-ui.jsx').then(m=>({default:m.Generative})));
+const exampleSpec=(type,props)=>({root:'root',elements:{root:{type:'Stack',props:{},children:['block-1']},'block-1':{type,props,children:[]}}});
+const build=exampleSpec('PartyBuild',{title:'Balanced party build',members:[{name:'Arin',role:'Vanguard',equipment:['Iron shield','Guard rune'],notes:'Keep enemies away from your healer.'},{name:'Lyra',role:'Support',equipment:['Healing staff','Mana charm'],notes:'Save recovery for the second phase.'}]});
+const boss=exampleSpec('BossStrategy',{title:'Stone Guardian strategy',phases:[{name:'Phase 1 · Break its guard',details:['Dodge the slam, then strike during recovery.','Save stamina for the charge.']},{name:'Phase 2 · Stay mobile',details:['Move away from the glowing ground.','Attack after the final shockwave.']}]});
+function Phone({question,answer,spec,variant}){
+ return <div className={'bg-phone '+variant}><div className="phone-status"><span>9:41</span><span>● ● ▰</span></div><div className="phone-head"><Mark/><div><strong>BetterGaming</strong><small>Adventure companion</small></div><Sparkles size={15}/></div><div className="phone-content"><div className="phone-question">{question}</div><p className="phone-answer">{answer}</p><React.Suspense fallback={<div className="phone-loading"/>}><PreviewUI ui={spec}/></React.Suspense><div className="phone-source"><BookOpen size={12}/> Game knowledge</div></div><div className="phone-input">Ask about your game… <span><ArrowUpRight size={14}/></span></div><div className="phone-home"/></div>;
+}
+function Preview(){
+ return <div className="bg-mobile-preview"><div className="bg-phones"><Phone variant="phone-build" question="What's the best party build?" answer="Try a balanced setup that keeps your support safe." spec={build}/><Phone variant="phone-boss" question="How do I defeat the Stone Guardian?" answer="Watch for its recovery windows. Here's the phase-by-phase plan." spec={boss}/></div><p className="bg-phone-caption">Mobile concept · Illustrative game data, real response components</p></div>;
 }
 
 function KnowledgeIllustration() {
@@ -90,20 +67,20 @@ export function Landing() {
       <section className="bg-hero">
         <div className="bg-hero-copy">
           <div className="bg-kicker"><span/> OPEN KNOWLEDGE + MCP</div>
-          <h1>Better knowledge.<br/><em>Better gaming.</em></h1>
-          <p>Game knowledge built to be shared. An AI companion built around the way you play.</p>
+          <h1>Gaming knowledge.<br/><em>Built for agents.</em></h1>
+          <p>A community-reviewed database of game guides, mechanics and trusted sources, designed for AI agents. Connect your own assistant through MCP, or take BetterGaming with you as a mobile-first companion.</p>
           <div className="bg-hero-actions">
             <a className="bg-button bg-button-primary" href="/games">Explore games <ArrowRight size={18}/></a>
             <a className="bg-button bg-button-text" href={repository}><Github size={19}/> View on GitHub</a>
           </div>
-          <div className="bg-hero-note"><span className="bg-note-icon"><Check size={13}/></span> Open knowledge and MCP are the foundation.</div>
+          <div className="bg-hero-note"><span className="bg-note-icon"><Check size={13}/></span> Public knowledge. Your AI of choice.</div>
         </div>
         <Preview/>
       </section>
       <section id="knowledge" className="bg-section">
         <div className="bg-section-heading">
-          <div><div className="bg-kicker"><span/> THE OPEN FOUNDATION</div><h2>Knowledge for everyone.</h2></div>
-          <p>Building a better source of truth for games, with transparent contributions and tools that work with your own AI.</p>
+          <div><div className="bg-kicker"><span/> THE OPEN FOUNDATION</div><h2>A database your agent can actually use.</h2></div>
+          <p>Structured, versioned game knowledge that agents can retrieve, cite and use to answer questions about builds, quests and bosses.</p>
         </div>
         <div className="bg-feature-grid">
           <article className="bg-feature">
@@ -121,7 +98,7 @@ export function Landing() {
             <a className="bg-feature-link" href={docs}>Read the MCP setup docs <ArrowUpRight size={16}/></a>
           </article>
         </div>
-        <p className="bg-open-note">The project is public on GitHub. Explicit open-source licensing and approved knowledge exports are <a href={repository + '/issues/1'}>on the roadmap</a>.</p>
+        <p className="bg-open-note">The project is public on GitHub. Browse and export published game knowledge. See the <a href={repository + '/issues/1'}>open knowledge roadmap</a>.</p>
       </section>
       <section id="companion" className="bg-companion">
         <div>

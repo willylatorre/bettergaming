@@ -101,6 +101,8 @@ DROP TRIGGER IF EXISTS document_revision_snapshot ON documents;
 CREATE TRIGGER document_revision_snapshot AFTER INSERT OR UPDATE OF markdown,revision ON documents
  FOR EACH ROW EXECUTE FUNCTION snapshot_document_revision();
 
+-- Optional verified catalog metadata; unknown release dates stay NULL.
+ALTER TABLE games ADD COLUMN IF NOT EXISTS release_date date;
 -- Removed seed hubs must not silently reappear on redeploy.
 CREATE TABLE IF NOT EXISTS knowledge_hub_removals (
  game_id text NOT NULL REFERENCES games(id), url text NOT NULL,

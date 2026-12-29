@@ -1,0 +1,10 @@
+export async function api(path,data){
+ let response;
+ try{response=await fetch(path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});}
+ catch{throw Error('Unable to reach BetterGaming. Please try again.');}
+ if(response.status>=500)throw Error('BetterGaming is temporarily unavailable. Please try again in a moment.');
+ if(!response.headers.get('content-type')?.includes('application/json'))throw Error('BetterGaming returned an unexpected response. Please try again.');
+ let result;try{result=await response.json()}catch{throw Error('BetterGaming returned an unexpected response. Please try again.');}
+ if(!response.ok)throw Object.assign(Error(result.error||result.message||'Request failed'),{status:response.status});
+ return result;
+}

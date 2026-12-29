@@ -6,7 +6,7 @@ import {retryIngestionJob} from './job-limits.mjs';
 
 export const visibleGames="(g.scope='community' AND g.publication='published' OR g.owner_id=$1 AND g.publication IN ('published','pending'))";
 export const publicGames="g.scope='community' AND g.publication='published'";
-export const gameFields='g.id,g.title,g.genre,g.description,g.scope,g.publication,g.logo';
+export const gameFields='g.id,g.title,g.genre,g.description,g.scope,g.publication,g.logo,g.release_date::text AS release_date';
 export function visibleTo(game,player){return game?.publication==='published'&&game.scope==='community'||!!player&&game?.owner_id===player&&['published','pending'].includes(game.publication);}
 export function needsReview(game){return game.scope==='community';}
 export const logoSchema=z.string().max(450000).refine(s=>!s||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(s),'Upload a PNG, JPEG or WebP logo.');
@@ -17,7 +17,7 @@ const failure=(msg,status=409)=>Object.assign(Error(msg),{status});
 export async function createGame(player,input){
  return transaction(async sql=>{
   const id=input.id.slice(0,60)+'-'+randomUUID().slice(0,8),pending=input.scope==='community';
-  await sql('INSERT INTO games(id,title,genre,description,scope,publication,owner_id,logo) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[id,input.title,input.genre,input.description,input.scope,pending?'pending':'published',player,input.logo||'']);
+  await sql('INSERT INTO games(id,title,genre,description,scope,publication,owner_id,logo,release_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[id,input.title,input.genre,input.description,input.scope,pending?'pending':'published',player,input.logo||'',input.releaseDate||null]);
   await sql('INSERT INTO player_games(player_id,game_id) VALUES($1,$2)',[player,id]);
   if(pending)await insertReview(sql,player,id,'game',{title:input.title,genre:input.genre,description:input.description},{before:'',markdown:'# '+input.title+'\n\n'+input.description+'\n\nGenre: '+input.genre,summary:'Add a new community game'});
   return {id,status:pending?'review':'published'};
