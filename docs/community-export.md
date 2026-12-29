@@ -5,6 +5,12 @@ Each published game has a downloadable, versioned JSON snapshot at
 `GET /api/community/games/{game-id}/export`, also linked from its page in the
 community library. This endpoint does not require a user session or subscription.
 
+`GET /api/community/games/{game-id}` returns document metadata; fetch one
+document's Markdown on demand with
+`GET /api/community/games/{game-id}/documents?path={document-path}`. The
+reader page lazy-loads documents this way and only the export endpoint returns
+the complete bundle.
+
 `curl -f https://bettergaming.dev/api/community/games/final-fantasy-resonance/export -o resonance.json`
 
 Version 1 includes game metadata, Markdown documents (relative path, revision,

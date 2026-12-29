@@ -160,3 +160,25 @@ CREATE INDEX IF NOT EXISTS chat_usage_player_created_idx ON chat_usage(player_id
 INSERT INTO entitlements(player_id,plan)
  SELECT id,CASE WHEN admin THEN 'complimentary' ELSE 'trial' END FROM players
  ON CONFLICT(player_id) DO NOTHING;
+
+-- Read-only knowledge API keys. Only a SHA-256 digest and display prefix are stored.
+CREATE TABLE IF NOT EXISTS api_keys (
+ id uuid PRIMARY KEY,
+ player_id uuid NOT NULL REFERENCES players(id),
+ name text NOT NULL,
+ key_hash text NOT NULL UNIQUE,
+ prefix text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz,
+ revoked_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS api_keys_player_idx ON api_keys(player_id);
+
+-- Scale indexes for large game catalogs and GIN full-text candidate filtering.
+CREATE INDEX IF NOT EXISTS games_catalog_title_idx ON games(title) WHERE scope='community' AND publication='published';
+CREATE INDEX IF NOT EXISTS games_owner_title_idx ON games(owner_id,title) WHERE owner_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS games_search_idx ON games USING GIN (to_tsvector('simple',title||' '||id));
+CREATE INDEX IF NOT EXISTS documents_search_idx ON documents USING GIN (to_tsvector('simple',path||' '||markdown));
+CREATE INDEX IF NOT EXISTS knowledge_sources_search_idx ON knowledge_sources USING GIN (to_tsvector('simple',title||' '||url));
+CREATE INDEX IF NOT EXISTS knowledge_sources_game_created_idx ON knowledge_sources(game_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS knowledge_hubs_game_created_idx ON knowledge_hubs(game_id,created_at);

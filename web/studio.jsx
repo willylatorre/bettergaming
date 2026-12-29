@@ -381,9 +381,12 @@ export function Studio({ games, active, notify, onGames, me }) {
     setPath('auto');
   }
 
-  function startEdit(docPath) {
-    const doc = docs.find(item => item.path === docPath);
-    if (doc) setEditing(doc);
+  async function startEdit(docPath) {
+    try {
+      setEditing(await api('/api/games/' + game + '/documents?path=' + encodeURIComponent(docPath)));
+    } catch (error) {
+      notify(error.message);
+    }
   }
 
   async function submitSource(event) {
@@ -641,6 +644,7 @@ export function Studio({ games, active, notify, onGames, me }) {
               <KnowledgeReader
                 key={game}
                 detail={detail}
+                loadDocument={docPath => api('/api/games/' + game + '/documents?path=' + encodeURIComponent(docPath))}
                 showExport={isCommunity && currentGame.publication === 'published'}
                 emptyTitle="No knowledge documents yet"
                 emptyText="Use Contribute to add the first guide, upload a document or add a link."
