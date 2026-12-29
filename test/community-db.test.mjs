@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 test('PostgreSQL migration and community approval isolation', {skip:!process.env.TEST_DATABASE_URL}, async()=>{
  process.env.DATABASE_URL=process.env.TEST_DATABASE_URL;
  const {db,query,init}=await import('../server/store.mjs');
- const {createGame,getVisibleGame,submitLink,reviewContribution,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
+ const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
  const {communityExport}=await import('../server/community-export.mjs');
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
  const admin=randomUUID(),alice=randomUUID(),bob=randomUUID();
@@ -71,6 +71,27 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   await assert.rejects(listRevisions(local.id,'guide.md',bobUser),/Game not found/);
   await init();
   assert.equal((await listRevisions(community.id,'guide.md',adminUser)).revisions.length,3);
+  const communityHub=(await query('SELECT id FROM knowledge_hubs WHERE game_id=$1',[community.id])).rows[0];
+  const remove=await requestHubRemoval(alice,community.id,communityHub.id);
+  assert.equal(remove.status,'review');
+  assert.equal((await requestHubRemoval(bob,community.id,communityHub.id)).id,remove.id);
+  assert.equal((await communityExport(community.id)).knowledgeHubs.length,1);
+  await reviewContribution(remove.id,admin,'approve');
+  assert.equal((await communityExport(community.id)).knowledgeHubs.length,0);
+  const localHub=await submitLink(alice,local.id,{url:'https://example.com/private-hub',title:'Private hub'},'hub');
+  const localHubId=(await query('SELECT id FROM knowledge_hubs WHERE game_id=$1',[local.id])).rows[0].id;
+  assert.equal(localHub.status,'saved');
+  await assert.rejects(requestHubRemoval(bob,local.id,localHubId),/Game not found/);
+  assert.equal((await requestHubRemoval(alice,local.id,localHubId)).status,'removed');
+  const seedHub=(await query("SELECT id,url,title FROM knowledge_hubs WHERE game_id='final-fantasy-resonance' ORDER BY url LIMIT 1")).rows[0];
+  const seedRemoval=await requestHubRemoval(alice,'final-fantasy-resonance',seedHub.id);
+  await reviewContribution(seedRemoval.id,admin,'approve');
+  await init();
+  assert.equal((await query("SELECT id FROM knowledge_hubs WHERE game_id='final-fantasy-resonance' AND url=$1",[seedHub.url])).rowCount,0);
+  const reinstate=await submitLink(alice,'final-fantasy-resonance',seedHub,'hub');
+  await reviewContribution(reinstate.id,admin,'approve');
+  assert.equal((await query("SELECT id FROM knowledge_hubs WHERE game_id='final-fantasy-resonance' AND url=$1",[seedHub.url])).rowCount,1);
+  
   assert.ok(!publicIds.includes(local.id));assert.ok(publicIds.includes('final-fantasy-resonance'));
  }finally{await db.end();}
 });

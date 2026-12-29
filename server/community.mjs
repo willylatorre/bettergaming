@@ -42,8 +42,29 @@ export async function submitLink(player,game,input,kind='source',{automatic=fals
  });
 }
 async function mergeLink(sql,player,game,kind,s){
- if(kind==='hub')await sql('INSERT INTO knowledge_hubs(id,game_id,url,title,added_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,player]);
+ if(kind==='hub'){await sql('DELETE FROM knowledge_hub_removals WHERE game_id=$1 AND url=$2',[game,s.url]);await sql('INSERT INTO knowledge_hubs(id,game_id,url,title,added_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,player]);}
  else await sql('INSERT INTO knowledge_sources(id,game_id,url,title,kind,thumbnail,added_by) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,s.kind,s.thumbnail,player]);
+}
+export async function requestHubRemoval(player,game,hubId){
+ return transaction(async sql=>{
+  const g=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[game])).rows[0];
+  if(!visibleTo(g,player)||g.publication!=='published')throw failure('Game not found',404);
+  const hub=(await sql('SELECT id,url,title FROM knowledge_hubs WHERE game_id=$1 AND id=$2',[game,hubId])).rows[0];
+  if(!hub)throw failure('KnowledgeHub link not found',404);
+  if(needsReview(g)){
+   const existing=(await sql("SELECT id FROM jobs WHERE game_id=$1 AND kind='hub' AND status='review' AND payload->>'operation'='remove' AND payload->>'hubId'=$2",[game,hubId])).rows[0];
+   if(existing)return {id:existing.id,status:'review'};
+   const id=await insertReview(sql,player,game,'hub',{operation:'remove',hubId,url:hub.url,title:hub.title},{before:'- ['+hub.title+']('+hub.url+')',markdown:'',summary:'Remove KnowledgeHub link: '+hub.title});
+   return {id,status:'review'};
+  }
+  await removeHub(sql,player,game,hub);return {status:'removed'};
+ });
+}
+async function removeHub(sql,actor,game,hub){
+ await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[game]);
+ const removed=await sql('DELETE FROM knowledge_hubs WHERE game_id=$1 AND id=$2 RETURNING url',[game,hub.hubId||hub.id]);
+ if(!removed.rowCount)throw failure('KnowledgeHub link changed; submit a new proposal.');
+ await sql('INSERT INTO knowledge_hub_removals(game_id,url,removed_by) VALUES($1,$2,$3) ON CONFLICT(game_id,url) DO UPDATE SET removed_by=EXCLUDED.removed_by,removed_at=now()',[game,removed.rows[0].url,actor]);
 }
 export async function mergeDocument(sql,job,result,actor=job.player_id){
  // Serialize new-document inserts and competing revisions for the same game.
@@ -69,6 +90,7 @@ export async function reviewContribution(id,reviewer,action){
    if(job.kind!=='game'&&job.publication!=='published')throw failure('Approve the game first.');
    if(job.kind==='ingestion')await mergeDocument(sql,job,job.result,reviewer);
    else if(job.kind==='game')await sql("UPDATE games SET publication='published',owner_id=NULL WHERE id=$1 AND publication='pending'",[job.game_id]);
+   else if(job.kind==='hub'&&job.payload.operation==='remove')await removeHub(sql,reviewer,job.game_id,job.payload);
    else await mergeLink(sql,job.player_id,job.game_id,job.kind,job.payload);
   }else if(job.kind==='game'){
    await sql("UPDATE games SET publication='rejected' WHERE id=$1 AND publication='pending'",[job.game_id]);

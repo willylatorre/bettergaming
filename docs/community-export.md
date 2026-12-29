@@ -23,3 +23,9 @@ redistribute third-party content.
 
 For live agent retrieval, use the read-only MCP service at `/mcp` via OAuth
 (see README). The JSON snapshot is independent of the hosted chat application.
+
+KnowledgeHub links can be removed through Knowledge Studio. Local owners
+remove immediately; community removals are reviewable contributions with a
+deletion diff. Previously removed seeded links are not silently reintroduced
+by a restart. An explicit re-add follows the normal approval flow. The
+snapshot only includes active, approved links.

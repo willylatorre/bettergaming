@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
+import {isIP} from 'node:net';
 
 function secureUrl(value){
  if(typeof value!=='string'||value.length>2000)return null;
- try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&u.hostname?u:null;}catch{return null;}
+ try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&u.hostname.includes('.')&&!isIP(u.hostname.replace(/^\[|\]$/g,''))&&!/\.(localhost|local|internal|home|test)\.?$/i.test(u.hostname)&&!u.hostname.endsWith('.')?u:null;}catch{return null;}
 }
 function youtubeVideo(u){
  return (['youtube.com','www.youtube.com','m.youtube.com'].includes(u.hostname)&&(u.pathname==='/watch'&&!!u.searchParams.get('v')||/^\/shorts\/[\w-]+$/.test(u.pathname)))||
@@ -37,11 +38,11 @@ export async function searchLive({router,model,game,query,kind,braveKey=process.
   const message=result.choices?.[0]?.message;
   const candidates=extractCitations(message,kind==='video'?'video':'web');
   const sources=candidates.filter(s=>!domains.length||hubs.some(h=>hubMatches(h.url,s.url)));
-  const evidence=(message?.annotations||[]).flatMap(a=>{const c=a.urlCitation||a.webSearchCitation;const normalized=normalizeSource(c,'web');const excerpt=c?.content;return normalized&&sources.some(s=>s.url===normalized.url)&&typeof excerpt==='string'&&excerpt.trim().length>=20?[{url:normalized.url,text:excerpt.slice(0,1000)}]:[];}).slice(0,3);
+  const evidence=(message?.annotations||[]).flatMap(a=>{const c=a.type==='url_citation'?a.urlCitation:a.type==='web_search_citation'?a.webSearchCitation:null;const normalized=normalizeSource(c,'web');const excerpt=c?.content;return normalized&&sources.some(s=>s.url===normalized.url)&&typeof excerpt==='string'&&excerpt.trim().length>=20?[{url:normalized.url,text:excerpt.slice(0,1000)}]:[];}).slice(0,3);
   return {sources,evidence,summary:sources.length?(candidates.length===sources.length?String(message?.content||'').slice(0,3500):evidence.map(e=>e.text).join('\n').slice(0,3500)):'',warning:kind==='image'?'Image previews unavailable; these are map or guide page links.':!sources.length?'No matching cited sources found.':undefined};
  }catch{return {sources:[],warning:'Live search unavailable. Do not invent sources.'};}
 }
 
 export function hubMatches(hub,citation){
- try{const h=new URL(hub),c=new URL(citation);const base=h.pathname.replace(/\/$/,'');return h.hostname===c.hostname&&(!base||c.pathname===base||c.pathname.startsWith(base+'/'));}catch{return false;}
+ try{const h=secureUrl(hub),c=secureUrl(citation);if(!h||!c||/%(?:2f|5c|25)/i.test(h.pathname+c.pathname))return false;const base=h.pathname.replace(/\/$/,'');return h.origin===c.origin&&(!base||c.pathname===base||c.pathname.startsWith(base+'/'));}catch{return false;}
 }

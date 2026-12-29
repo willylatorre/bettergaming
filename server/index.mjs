@@ -13,7 +13,7 @@ import { workerTick } from './jobs.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
 import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
-import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,reviewContribution} from './community.mjs';
+import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
@@ -75,6 +75,11 @@ const server=createServer(async(req,res)=>{
    const input=z.object({path:documentPathSchema,revision:z.number().int().positive().max(2147483647),expectedRevision:z.number().int().positive().max(2147483646),reason:z.string().trim().min(5).max(500)}).parse(await body(req));
    return json(res,200,await restoreRevision(game,input.path,p,input));
   }
+ }
+ const hubRemoval=path.match(/^\/api\/games\/([a-z0-9-]+)\/hubs\/remove$/);
+ if(hubRemoval&&method==='POST'){
+  const {id}=z.object({id:z.uuid()}).parse(await body(req));
+  return json(res,202,await requestHubRemoval(p.id,gameIdSchema.parse(hubRemoval[1]),id));
  }
  const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents|sources|hubs)$/);
  if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGame(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});await ensurePlayerGame(p.id,game);

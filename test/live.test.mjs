@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeSource,extractCitations,searchLive} from '../server/live.mjs';
+import {normalizeSource,extractCitations,searchLive,hubMatches} from '../server/live.mjs';
 import {rankDocuments} from '../server/knowledge.mjs';
 test('live sources accept HTTPS links, normalize tracking and restrict thumbnails',()=>{
  assert.equal(normalizeSource({url:'javascript:alert(1)'},'web'),null);
@@ -24,4 +24,10 @@ test('Brave image results use provider thumbnails and retain the actual source p
   return new Response(JSON.stringify({results:[{url:'https://example.com/map',title:'Cave map',thumbnail:{src:'https://imgs.search.brave.com/cave'}}]}));
  }});
  assert.equal(result.sources[0].kind,'image');assert.equal(result.sources[0].thumbnail,'https://imgs.search.brave.com/cave');assert.equal(result.sources[0].url,'https://example.com/map');
+});
+
+test('hub URLs reject local, alternate-port and ambiguous path matches',()=>{
+ for(const url of ['https://localhost/','https://127.0.0.1/','https://[::1]/','https://intranet.local/','https://example.com:8443/','https://example.com./'])assert.equal(normalizeSource({url},'web'),null);
+ assert.equal(hubMatches('https://guides.example/game/','https://guides.example/game/guide'),true);
+ for(const u of ['http://guides.example/game/guide','https://guides.example:8443/game/guide','https://guides.example/game%2fother','https://guides.example/game/..%2fother','https://guides.example/game/..%255cother'])assert.equal(hubMatches('https://guides.example/game/',u),false);
 });
