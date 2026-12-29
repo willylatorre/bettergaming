@@ -11,6 +11,8 @@ import { config,chat,defaultModel,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
+import {communityExport} from './community-export.mjs';
+import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,reviewContribution} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
@@ -38,6 +40,12 @@ const server=createServer(async(req,res)=>{
  if(!path.startsWith('/api/'))return staticFile(req,res,path);
  if(method!=='GET' && req.headers.origin && req.headers.origin!==origin && !(process.env.NODE_ENV!=='production'&&req.headers.origin==='http://localhost:5173'))return json(res,403,{error:'Origin not allowed'});
  if(path==='/api/community/games'&&method==='GET')return json(res,200,(await query('SELECT '+gameFields+', (SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count FROM games g WHERE '+publicGames+' ORDER BY title')).rows);
+ const exportGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)\/export$/);
+ if(exportGame&&method==='GET'){
+  const snapshot=await communityExport(exportGame[1]);if(!snapshot)return json(res,404,{error:'Game not found'});
+  res.setHeader('Content-Disposition','attachment; filename="bettergaming-'+snapshot.game.id+'.json"');
+  return json(res,200,snapshot);
+ }
  const publicGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)$/);
  if(publicGame&&method==='GET'){
   const id=publicGame[1],game=(await query('SELECT '+gameFields+' FROM games g WHERE g.id=$1 AND '+publicGames,[id])).rows[0];if(!game)return json(res,404,{error:'Game not found'});
@@ -52,6 +60,21 @@ const server=createServer(async(req,res)=>{
  if(path==='/api/games'&&method==='GET')return json(res,200,(await query("SELECT "+gameFields+",COALESCE(pg.progress,'') AS progress FROM games g LEFT JOIN player_games pg ON g.id=pg.game_id AND pg.player_id=$1 WHERE "+visibleGames+" ORDER BY title",[p.id])).rows);
  if(path==='/api/games'&&method==='POST'){
   const i=z.object({id:gameIdSchema,title:z.string().trim().min(1).max(120),genre:z.string().max(120),description:z.string().max(500),scope:z.enum(['local','community']),logo:logoSchema.optional()}).parse(await body(req));return json(res,201,await createGame(p.id,i));
+ }
+ const historyRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/revisions$/);
+ if(historyRoute){
+  const game=gameIdSchema.parse(historyRoute[1]);
+  const revisionNumber=z.coerce.number().int().min(1).max(2147483647);
+  if(method==='GET'){
+   const params=new URL(req.url,'http://localhost').searchParams,doc=documentPathSchema.parse(params.get('path'));
+   if(params.has('revision'))return json(res,200,await readRevision(game,doc,revisionNumber.parse(params.get('revision')),p));
+   const before=params.has('before')?revisionNumber.parse(params.get('before')):undefined;
+   return json(res,200,await listRevisions(game,doc,p,{before}));
+  }
+  if(method==='POST'){
+   const input=z.object({path:documentPathSchema,revision:z.number().int().positive().max(2147483647),expectedRevision:z.number().int().positive().max(2147483646),reason:z.string().trim().min(5).max(500)}).parse(await body(req));
+   return json(res,200,await restoreRevision(game,input.path,p,input));
+  }
  }
  const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents|sources|hubs)$/);
  if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGame(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});await ensurePlayerGame(p.id,game);

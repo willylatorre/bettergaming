@@ -45,13 +45,15 @@ async function mergeLink(sql,player,game,kind,s){
  if(kind==='hub')await sql('INSERT INTO knowledge_hubs(id,game_id,url,title,added_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,player]);
  else await sql('INSERT INTO knowledge_sources(id,game_id,url,title,kind,thumbnail,added_by) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,s.kind,s.thumbnail,player]);
 }
-export async function mergeDocument(sql,job,result){
+export async function mergeDocument(sql,job,result,actor=job.player_id){
  // Serialize new-document inserts and competing revisions for the same game.
  await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[job.game_id]);
  const current=(await sql('SELECT revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[job.game_id,result.path])).rows[0];
  if((current?.revision||0)!==result.baseRevision)throw failure('Document changed; retry to regenerate against the latest revision.');
  if(current)await sql('UPDATE documents SET markdown=$3,revision=revision+1,updated_at=now() WHERE game_id=$1 AND path=$2',[job.game_id,result.path,result.markdown]);
  else await sql('INSERT INTO documents(game_id,path,markdown) VALUES($1,$2,$3)',[job.game_id,result.path,result.markdown]);
+ await sql("UPDATE document_revisions SET kind='ingestion',actor_id=$4,contributor_id=$5,job_id=$6,summary=$7,provenance=$8 WHERE game_id=$1 AND path=$2 AND revision=$3",
+ [job.game_id,result.path,result.baseRevision+1,actor??null,job.player_id??null,job.id??null,result.summary||'',JSON.stringify(result.provenance||{})]);
 }
 export async function reviewContribution(id,reviewer,action){
  return transaction(async sql=>{
@@ -65,7 +67,7 @@ export async function reviewContribution(id,reviewer,action){
   if(job.status!=='review')throw failure('Contribution is not awaiting review.');
   if(action==='approve'){
    if(job.kind!=='game'&&job.publication!=='published')throw failure('Approve the game first.');
-   if(job.kind==='ingestion')await mergeDocument(sql,job,job.result);
+   if(job.kind==='ingestion')await mergeDocument(sql,job,job.result,reviewer);
    else if(job.kind==='game')await sql("UPDATE games SET publication='published',owner_id=NULL WHERE id=$1 AND publication='pending'",[job.game_id]);
    else await mergeLink(sql,job.player_id,job.game_id,job.kind,job.payload);
   }else if(job.kind==='game'){
