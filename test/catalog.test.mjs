@@ -7,11 +7,17 @@ const spec=(...blocks)=>({root:'root',elements:{root:{type:'Stack',props:{},chil
 const checklist=block('QuestChecklist',{title:'Next steps',items:['Recruit a character','Find the item']});
 test('JSON Render catalog includes the complete gaming vocabulary',()=>{
  assert.equal(typeof ui.normalizeUi,'function');
- const modelSpec=spec(block('PartyBuild',{title:'Party',members:[{name:'Hero',role:'Support',equipment:['Starter item'],notes:'Keep healing available'}]}),block('EquipmentComparison',{title:'Gear',items:[{name:'Sword',stats:[{label:'Attack',value:'+5'}],tradeoff:'More damage'}]}),block('BossStrategy',{title:'Boss',phases:[{name:'Preparation',details:['Heal before starting']}]}),checklist,block('ProgressionPath',{title:'Vision training',rows:[{name:'Hero',steps:['Level 1','Level 4']}]}));
+ const modelSpec=spec(block('PartyBuild',{title:'Party',members:[{name:'Hero',role:'Support',equipment:['Starter item'],notes:'Keep healing available'}]}),block('CharacterProfile',{title:'Hero overview',name:'Hero',role:'Support',element:'Light',abilities:['Cure'],equipment:['Staff'],notes:'Unlocked in chapter 2'}),block('EquipmentComparison',{title:'Gear',items:[{name:'Sword',stats:[{label:'Attack',value:'+5'}],tradeoff:'More damage'}]}),block('ProgressionTimeline',{title:'Story timeline',milestones:[{label:'Chapter 1',title:'Arrival',detail:'Meet the party'},{label:'Chapter 2',title:'Unlock'}]}),block('BossStrategy',{title:'Boss',phases:[{name:'Preparation',details:['Heal before starting']}]}));
  assert.deepEqual(ui.normalizeUi(modelSpec),modelSpec);
+ const referenceSpec=spec(block('FactCard',{title:'Mechanic',items:[{label:'Stagger',value:'Closes the break gauge'}]}),checklist,block('ProgressionPath',{title:'Vision training',rows:[{name:'Hero',steps:['Level 1','Level 4']}]}));
+ assert.deepEqual(ui.normalizeUi(referenceSpec),referenceSpec);
  assert.ok(ui.uiPrompt.includes('PartyBuild'));
+ assert.match(ui.uiPrompt,/expected, not optional/);
+ assert.match(ui.uiPrompt,/CharacterProfile/);
+ assert.match(ui.uiPrompt,/ProgressionTimeline/);
+ assert.match(ui.uiPrompt,/Example props:/);
  const names=ui.gameCatalog.componentNames;
- assert.deepEqual(names.sort(),['BossStrategy','EquipmentComparison','FactCard','PartyBuild','ProgressionPath','QuestChecklist','Stack'].sort());
+ assert.deepEqual(names.sort(),['BossStrategy','CharacterProfile','EquipmentComparison','FactCard','PartyBuild','ProgressionPath','ProgressionTimeline','QuestChecklist','Stack'].sort());
 });
 test('catalog rejects actions, dynamic props, unknown types, cyclic trees and oversized payloads',()=>{
  assert.equal(typeof ui.normalizeUi,'function');
