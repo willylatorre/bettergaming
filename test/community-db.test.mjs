@@ -38,8 +38,22 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
    const call=async(name,args)=>JSON.parse((await publicClient.callTool({name,arguments:args})).content[0].text);
    const listed=(await call('list_games',{})).map(g=>g.id);
    assert.ok(listed.includes('final-fantasy-resonance'));assert.ok(!listed.includes(local.id));assert.ok(!listed.includes(community.id));
-   for(const game of [local.id,community.id])for(const [name,args] of [['search_knowledge',{query:'guide'}],['read_document',{path:'guide.md'}],['search_sources',{query:'guide'}],['list_knowledge_hubs',{}]])assert.deepEqual(await call(name,{game,...args}),{error:'Game not found'});
+   for(const game of [local.id,community.id])for(const [name,args] of [['get_game_info',{}],['list_documents',{}],['search_knowledge',{query:'guide'}],['read_document',{path:'guide.md'}],['search_sources',{query:'guide'}],['list_knowledge_hubs',{}]])assert.deepEqual(await call(name,{game,...args}),{error:'Game not found'});
    assert.equal((await call('read_document',{game:'final-fantasy-resonance',path:'index.md'})).markdown,'Preserved existing guide');
+   const paged=(await call('list_games',{query:'resonance',limit:1,offset:0}));
+   assert.equal(paged.length,1);assert.equal(paged[0].id,'final-fantasy-resonance');
+   const info=await call('get_game_info',{game:'final-fantasy-resonance'});
+   assert.equal(info.game.id,'final-fantasy-resonance');assert.equal(info.game.title,'Final Fantasy Resonance');
+   assert.ok(info.documentCount>=5);assert.ok(Array.isArray(info.documentIds));assert.ok(info.categories.some(c=>c.category==='builds'));
+   const listedDocs=await call('list_documents',{game:'final-fantasy-resonance',limit:2,offset:0});
+   assert.ok(listedDocs.total>=5);assert.equal(listedDocs.documents.length,2);assert.equal(listedDocs.nextOffset,2);
+   assert.ok(listedDocs.categories.some(c=>c.category==='builds'&&c.count>=1));
+   const categoryDocs=await call('list_documents',{game:'final-fantasy-resonance',category:'builds'});
+   assert.ok(categoryDocs.documents.length>0);assert.ok(categoryDocs.documents.every(d=>d.path.startsWith('builds/')));
+   const found=await call('search_knowledge',{game:'final-fantasy-resonance',query:'chapter build'});
+   assert.ok(found.length>0);assert.ok(found.every(d=>d.game_id===undefined&&d.path.endsWith('.md')));
+   assert.deepEqual(await call('search_sources',{game:'final-fantasy-resonance',query:'guide'}),[]);
+   assert.ok((await call('list_knowledge_hubs',{game:'final-fantasy-resonance'})).length>=3);
   }finally{await publicClient.close();await publicServer.close();}
   
   const gameJob=(await query("SELECT id FROM jobs WHERE game_id=$1 AND kind='game'",[community.id])).rows[0];

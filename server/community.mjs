@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {db,query} from './store.mjs';
 import {normalizeSource} from './live.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
+import {invalidateGameKnowledge} from './knowledge-cache.mjs';
 
 export const visibleGames="(g.scope='community' AND g.publication='published' OR g.owner_id=$1 AND g.publication IN ('published','pending'))";
 export const publicGames="g.scope='community' AND g.publication='published'";
@@ -45,6 +46,7 @@ export async function submitLink(player,game,input,kind='source',{automatic=fals
 async function mergeLink(sql,player,game,kind,s){
  if(kind==='hub'){await sql('DELETE FROM knowledge_hub_removals WHERE game_id=$1 AND url=$2',[game,s.url]);await sql('INSERT INTO knowledge_hubs(id,game_id,url,title,added_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,player]);}
  else await sql('INSERT INTO knowledge_sources(id,game_id,url,title,kind,thumbnail,added_by) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,s.kind,s.thumbnail,player]);
+ invalidateGameKnowledge(game);
 }
 export async function requestHubRemoval(player,game,hubId){
  return transaction(async sql=>{
@@ -66,6 +68,7 @@ async function removeHub(sql,actor,game,hub){
  const removed=await sql('DELETE FROM knowledge_hubs WHERE game_id=$1 AND id=$2 RETURNING url',[game,hub.hubId||hub.id]);
  if(!removed.rowCount)throw failure('KnowledgeHub link changed; submit a new proposal.');
  await sql('INSERT INTO knowledge_hub_removals(game_id,url,removed_by) VALUES($1,$2,$3) ON CONFLICT(game_id,url) DO UPDATE SET removed_by=EXCLUDED.removed_by,removed_at=now()',[game,removed.rows[0].url,actor]);
+ invalidateGameKnowledge(game);
 }
 export async function mergeDocument(sql,job,result,actor=job.player_id,license=null){
  // Serialize new-document inserts and competing revisions for the same game.
@@ -76,6 +79,7 @@ export async function mergeDocument(sql,job,result,actor=job.player_id,license=n
  else await sql('INSERT INTO documents(game_id,path,markdown,license) VALUES($1,$2,$3,$4)',[job.game_id,result.path,result.markdown,license]);
  await sql("UPDATE document_revisions SET kind='ingestion',actor_id=$4,contributor_id=$5,job_id=$6,summary=$7,provenance=$8 WHERE game_id=$1 AND path=$2 AND revision=$3",
  [job.game_id,result.path,result.baseRevision+1,actor??null,job.player_id??null,job.id??null,result.summary||'',JSON.stringify(result.provenance||{})]);
+ invalidateGameKnowledge(job.game_id);
 }
 export async function submitDirectEdit(player,gameId,input){
  return transaction(async sql=>{

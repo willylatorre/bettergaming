@@ -17,6 +17,7 @@ import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
 import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} from './transcription-limits.mjs';
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
+import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
@@ -50,6 +51,15 @@ const server=createServer(async(req,res)=>{
   res.setHeader('Content-Disposition','attachment; filename="bettergaming-'+snapshot.game.id+'.json"');
   return json(res,200,snapshot);
  }
+ const publicDocument=path.match(/^\/api\/community\/games\/([a-z0-9-]+)\/documents$/);
+ if(publicDocument&&method==='GET'){
+  const id=publicDocument[1];let visible=(await query('SELECT 1 FROM games g WHERE g.id=$1 AND '+publicGames,[id])).rows[0];
+  if(!visible){const viewer=await getPlayer(req).catch(()=>null);if(viewer)visible=(await query("SELECT 1 FROM games g WHERE g.id=$1 AND g.owner_id=$2 AND g.scope='community' AND g.publication='pending'",[id,viewer.id])).rows[0];}
+  if(!visible)return json(res,404,{error:'Game not found'});
+  const docPath=documentPathSchema.parse(new URL(req.url,'http://localhost').searchParams.get('path'));
+  const doc=(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 AND path=$2',[id,docPath])).rows[0];
+  return doc?json(res,200,doc):json(res,404,{error:'Document not found'});
+ }
  const publicGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)$/);
  if(publicGame&&method==='GET'){
   const id=publicGame[1];let game=(await query('SELECT '+gameFields+' FROM games g WHERE g.id=$1 AND '+publicGames,[id])).rows[0],preview=null;
@@ -58,11 +68,15 @@ const server=createServer(async(req,res)=>{
    if(viewer){game=(await query('SELECT '+gameFields+" FROM games g WHERE g.id=$1 AND g.owner_id=$2 AND g.scope='community' AND g.publication='pending'",[id,viewer.id])).rows[0];if(game)preview='pending';}
   }
   if(!game)return json(res,404,{error:'Game not found'});
-  return json(res,200,{game,preview,documents:(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[id])).rows,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
+  return json(res,200,{game,preview,documents:(await query('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[id])).rows,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
  }
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});
  if(path==='/api/me'&&method==='GET'){const c=config(p),hosted=deploymentMode()==='hosted';return json(res,200,{email:p.email,username:p.username,admin:p.admin,googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing});}
  if(path==='/api/entitlements'&&method==='GET')return json(res,200,await entitlementStatus(p));
+ if(path==='/api/api-keys'&&method==='GET')return json(res,200,await listApiKeys(p.id));
+ if(path==='/api/api-keys'&&method==='POST'){const i=z.object({name:z.string().trim().min(1).max(80)}).parse(await body(req));return json(res,201,await createApiKey(p.id,i.name));}
+ const ownApiKey=path.match(/^\/api\/api-keys\/([a-f0-9-]{36})\/revoke$/);
+ if(ownApiKey&&method==='POST')return json(res,200,await revokeApiKey(p.id,ownApiKey[1]));
  if(path==='/api/models'&&method==='GET')return json(res,200,await listModels());
  if(path==='/api/settings'&&method==='POST'){
   if(deploymentMode()==='hosted')return json(res,403,{error:'Model settings are managed by the server.'});
@@ -118,7 +132,11 @@ const server=createServer(async(req,res)=>{
   }
   if(action==='hubs'&&method==='GET')return json(res,200,(await query('SELECT id,url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[game])).rows);
   if(action==='hubs'&&method==='POST')return json(res,202,await submitLink(p.id,game,linkSchema.parse(await body(req)),'hub'));
-  if(action==='documents'&&method==='GET')return json(res,200,(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[game])).rows);
+  if(action==='documents'&&method==='GET'){
+   const docPath=new URL(req.url,'http://localhost').searchParams.get('path');
+   if(docPath!==null){const doc=(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 AND path=$2',[game,documentPathSchema.parse(docPath)])).rows[0];return doc?json(res,200,doc):json(res,404,{error:'Document not found'});}
+   return json(res,200,(await query('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[game])).rows);
+  }
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));await query('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4',[i.memory,i.progress,p.id,game]);return json(res,200,{ok:true});}
   if(action==='chat'&&method==='POST'){
    const i=z.object({message:z.string().trim().min(1).max(12000),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
