@@ -1,7 +1,8 @@
 CREATE TABLE IF NOT EXISTS players (
  id uuid PRIMARY KEY, email text UNIQUE NOT NULL, admin boolean NOT NULL DEFAULT false,
- encrypted_key text, chat_model text, processing_model text
+ chat_model text, processing_model text
 );
+ALTER TABLE players DROP COLUMN IF EXISTS encrypted_key;
 CREATE TABLE IF NOT EXISTS games (
  id text PRIMARY KEY, title text NOT NULL, genre text NOT NULL DEFAULT '', description text NOT NULL DEFAULT ''
 );
