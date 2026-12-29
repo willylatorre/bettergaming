@@ -13,6 +13,9 @@ test('real React JSON Render registry renders legacy and new gaming widgets',asy
   const build={root:'root',elements:{root:{type:'Stack',props:{},children:['block-1']},'block-1':{type:'PartyBuild',props:{title:'Recommended party',members:[{name:'Example hero',role:'Support',equipment:['Staff'],notes:'Healing'}]},children:[]}}};
   const buildMarkup=renderToStaticMarkup(React.createElement(Generative,{ui:build}));
   assert.match(buildMarkup,/Recommended party/);assert.match(buildMarkup,/Example hero/);assert.match(buildMarkup,/Support/);
+  const profile={root:'root',elements:{root:{type:'Stack',props:{},children:['block-1','block-2']},'block-1':{type:'CharacterProfile',props:{title:'Hero overview',name:'Example hero',role:'Tank',element:'Light',abilities:['Shield Wall'],equipment:['Sword'],notes:'Unlocked in chapter 2'},children:[]},'block-2':{type:'ProgressionTimeline',props:{title:'Story timeline',milestones:[{label:'Chapter 1',title:'Arrival',detail:'Meet the party'},{label:'Chapter 2',title:'Unlock'}]},children:[]}}};
+  const profileMarkup=renderToStaticMarkup(React.createElement(Generative,{ui:profile}));
+  assert.match(profileMarkup,/Hero overview/);assert.match(profileMarkup,/Shield Wall/);assert.match(profileMarkup,/Story timeline/);assert.match(profileMarkup,/Chapter 2/);
  }finally{await vite.close();}
 });
 test('community review renders added and removed lines and pending source status',async()=>{
