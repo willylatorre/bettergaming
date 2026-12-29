@@ -19,7 +19,7 @@ import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} 
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
 import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,storedMemoryContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory} from './memory-items.mjs';
-import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction} from './community.mjs';
+import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,voteProposal,reviewProposal} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
@@ -29,6 +29,11 @@ const interval=setInterval(()=>void workerTick(),1500);interval.unref();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function body(req){const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>1500000)throw Object.assign(Error('Request too large'),{status:413});chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{throw Object.assign(Error('Invalid JSON'),{status:400});}}
 const safeModel=z.string().regex(/^[a-z0-9._-]+\/[a-zA-Z0-9._:-]+$/).max(120);
+const proposalInput=z.discriminatedUnion('kind',[
+ z.object({kind:z.literal('edit'),path:documentPathSchema,markdown:z.string().min(1).max(120000).refine(value=>value.trim().length>0,{message:'Document text cannot be empty.'}),summary:z.string().trim().max(1000).optional().default(''),source:z.string().trim().max(2000).optional().default(''),baseRevision:z.number().int().min(1).max(2147483647),licenseGranted:z.boolean()}),
+ z.object({kind:z.literal('note'),path:documentPathSchema,note:z.string().trim().min(1).max(4000),quotedText:z.string().trim().max(1000).optional().default(''),source:z.string().trim().max(2000).optional().default(''),licenseGranted:z.boolean()}),
+ z.object({kind:z.literal('report'),path:documentPathSchema,reason:z.enum(['inaccurate','outdated','unverified','broken_source','other']),note:z.string().trim().min(1).max(4000),quotedText:z.string().trim().max(1000).optional().default(''),source:z.string().trim().max(2000).optional().default('')}),
+]);
 const activeChats=new Set();
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.woff2':'font/woff2'};
 async function staticFile(req,res,path){const root=resolve('dist');const abs=resolve(root,'.'+path);if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});let file=abs;try{if(!(await stat(file)).isFile())file=resolve(root,'index.html');}catch{file=resolve(root,'index.html');}try{const data=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':file.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache'});res.end(data);}catch{json(res,503,{error:'Run npm run build first.'});}}
@@ -71,6 +76,10 @@ const server=createServer(async(req,res)=>{
   if(!game)return json(res,404,{error:'Game not found'});
   return json(res,200,{game,preview,documents:(await query('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[id])).rows,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
  }
+ if(path==='/api/community/submissions'&&method==='GET'){
+  const rawGame=new URL(req.url,'http://localhost').searchParams.get('game'),viewer=await getPlayer(req).catch(()=>null);
+  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null}));
+ }
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});
  if(path==='/api/me'&&method==='GET'){const c=config(p),hosted=deploymentMode()==='hosted';return json(res,200,{email:p.email,username:p.username,admin:p.admin,googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing});}
  if(path==='/api/entitlements'&&method==='GET')return json(res,200,await entitlementStatus(p));
@@ -92,6 +101,18 @@ const server=createServer(async(req,res)=>{
    if(job){await reviewContribution(job.id,p.id,'approve');created.status='published';}
   }
   return json(res,201,created);
+ }
+ const proposalRoute=path.match(/^\/api\/community\/games\/([a-z0-9-]+)\/proposals$/);
+ if(proposalRoute&&method==='POST'){
+  const input=proposalInput.parse(await body(req));
+  if(input.source)safeSourceUrl(input.source);
+  const result=await submitProposal(p.id,gameIdSchema.parse(proposalRoute[1]),input);
+  return json(res,result.duplicate?200:201,result);
+ }
+ const proposalVote=path.match(/^\/api\/proposals\/([a-f0-9-]{36})\/vote$/);
+ if(proposalVote&&method==='POST'){
+  const {value}=z.object({value:z.union([z.literal(-1),z.literal(0),z.literal(1)])}).parse(await body(req));
+  return json(res,200,await voteProposal(p.id,proposalVote[1],value));
  }
  const libraryRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/library$/);
  if(libraryRoute&&method==='POST'){
@@ -247,6 +268,13 @@ const server=createServer(async(req,res)=>{
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
   if(gap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,gap[1],p.id]);return json(res,200,{ok:true});}
   if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'url' AS url,j.result,j.error,j.created_at,j.reviewed_at,(j.payload->>'licenseGranted'='true') AS license_granted,g.title,g.publication,CASE WHEN j.kind='game' THEN g.logo ELSE '' END AS logo,p.email AS contributor FROM jobs j JOIN games g ON g.id=j.game_id JOIN players p ON p.id=j.player_id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
+  if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true}));
+  const proposalReview=path.match(/^\/api\/admin\/proposals\/([a-f0-9-]{36})\/(approve|reject)$/);
+  if(proposalReview&&method==='POST'){
+   const result=await reviewProposal(proposalReview[1],p.id,proposalReview[2]);
+   if(result.status==='stale')return json(res,409,{error:'Document changed; this submission is stale and cannot overwrite newer revisions.',...result});
+   return json(res,200,{ok:true,...result});
+  }
   const j=path.match(/^\/api\/admin\/jobs\/([a-f0-9-]{36})\/(approve|reject|retry)$/);
   if(j&&method==='POST'){const input=z.object({licenseVerified:z.boolean().optional()}).parse(await body(req));await reviewContribution(j[1],p.id,j[2],input);return json(res,200,{ok:true});}
  }
