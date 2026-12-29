@@ -2,6 +2,8 @@
 
 BetterGaming.dev combines community-maintained gaming knowledge and MCP with a personal AI companion. The hosted companion is intended to be paid, with limited trial access and a native mobile app on the [roadmap](https://github.com/willylatorre/bettergaming/issues/11). Explicit open-source licensing and knowledge exports are tracked in [#1](https://github.com/willylatorre/bettergaming/issues/1).
 
+[MCP connection guide](docs/mcp.md) · [Community export format](docs/community-export.md) · [Contributing](CONTRIBUTING.md) · [Revision history](docs/revision-history.md)
+
 ## Quick start
 
 Copy `.env.example` to `.env` and set a strong admin password, a random APP_SECRET (at least 32 characters), and a database password. Set DATABASE_URL to the corresponding PostgreSQL credentials (URL-encode special characters). Set APP_ORIGIN to your exact public origin; for local development use http://localhost:3000. Start with:

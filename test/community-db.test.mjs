@@ -8,6 +8,9 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
  const {communityExport}=await import('../server/community-export.mjs');
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
+ const {createKnowledgeServer}=await import('../server/knowledge.mjs');
+ const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+ const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
  const admin=randomUUID(),alice=randomUUID(),bob=randomUUID();
  try{
   await query((await readFile(new URL('../server/schema.sql',import.meta.url),'utf8')).split('-- Existing seeded knowledge')[0]);
@@ -24,6 +27,16 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.ok(await getVisibleGame(local.id,alice));assert.equal(await getVisibleGame(local.id,bob),undefined);
   assert.equal(await getVisibleGame(community.id,bob),undefined);
   assert.equal(await communityExport(local.id),null);assert.equal(await communityExport(community.id),null);
+  const publicServer=createKnowledgeServer(null),publicClient=new Client({name:'public-scope-regression',version:'1'}),[serverTransport,clientTransport]=InMemoryTransport.createLinkedPair();
+  await publicServer.connect(serverTransport);await publicClient.connect(clientTransport);
+  try{
+   const call=async(name,args)=>JSON.parse((await publicClient.callTool({name,arguments:args})).content[0].text);
+   const listed=(await call('list_games',{})).map(g=>g.id);
+   assert.ok(listed.includes('final-fantasy-resonance'));assert.ok(!listed.includes(local.id));assert.ok(!listed.includes(community.id));
+   for(const game of [local.id,community.id])for(const [name,args] of [['search_knowledge',{query:'guide'}],['read_document',{path:'guide.md'}],['search_sources',{query:'guide'}],['list_knowledge_hubs',{}]])assert.deepEqual(await call(name,{game,...args}),{error:'Game not found'});
+   assert.equal((await call('read_document',{game:'final-fantasy-resonance',path:'index.md'})).markdown,'Preserved existing guide');
+  }finally{await publicClient.close();await publicServer.close();}
+  
   const gameJob=(await query("SELECT id FROM jobs WHERE game_id=$1 AND kind='game'",[community.id])).rows[0];
   await assert.rejects(reviewContribution(gameJob.id,bob,'approve'),/Admin only/);
   await reviewContribution(gameJob.id,admin,'approve');assert.ok(await getVisibleGame(community.id,bob));
