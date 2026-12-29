@@ -20,6 +20,7 @@ export function createChatStream(run){
    writer.write({type:'text-delta',id:'answer',delta:answer.content});
    writer.write({type:'text-end',id:'answer'});
    writer.write({type:'data-ui',id:'ui',data:ui});
+   if(answer.liveSources?.length)writer.write({type:'data-sources',id:'sources',data:answer.liveSources});
    if(answer.usage)writer.write({type:'data-usage',id:'usage',data:answer.usage});
    writer.write({type:'data-status',data:{tool:''},transient:true});
    writer.write({type:'finish',finishReason:'stop'});

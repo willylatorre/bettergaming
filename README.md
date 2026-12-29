@@ -28,13 +28,21 @@ Create a Docker Compose application from this repository, configure the environm
 
 Provide an OpenRouter key in Settings (encrypted at rest with APP_SECRET) or set OPENROUTER_API_KEY on the server. Chat and processing models default to `deepseek/deepseek-v4.1-flash-1214` and can be changed independently. Choose a model from the searchable Settings dropdowns, populated from the public OpenRouter Models API (cached for 15 minutes). Chat choices advertise tool calling, tool choice and the Responses API; processing supports text models. Both dropdowns include `openrouter/auto`, which selects a model dynamically at that model’s price. Catalog token prices are estimates, not a spending cap. Existing saved selections are preserved.
 
-The official OpenRouter Client SDK handles model discovery and processing; the Agent SDK executes bounded chat tool loops through an actual in-process MCP client connected to the same SDK tool catalog exposed at `/mcp`. AI SDK streams text, tool activity and validated UI data as message parts to the React client. The defaults limit a run to five agent steps and a $0.10 cost stopping threshold (not a hard billing limit); configure `AGENT_MAX_STEPS` and `AGENT_MAX_COST_USD` to override. Remote clients use Better Auth OAuth, with discovery, explicitly enabled DCR, PKCE and authorization scope `knowledge:read`. The public-facing MCP catalog exposes only game documents, not user history or admin operations.
+The official OpenRouter Client SDK handles model discovery and processing; the Agent SDK executes bounded chat tool loops through an actual in-process MCP client connected to the same SDK tool catalog exposed at `/mcp`. AI SDK streams text, tool activity and validated UI data as message parts to the React client. The defaults limit a run to five agent steps and a $0.10 cost stopping threshold (not a hard billing limit); configure `AGENT_MAX_STEPS` and `AGENT_MAX_COST_USD` to override. Remote clients use Better Auth OAuth, with discovery, explicitly enabled DCR, PKCE and authorization scope `knowledge:read`. The public-facing MCP catalog exposes only game documents and saved source links, not user history or admin operations.
 
 ## Knowledge
 
 Seed Markdown documents are under `knowledge/games/<game>/`. They are imported once on startup; approved proposals are versioned in PostgreSQL, not silently overwritten on redeploy. The first game is Final Fantasy Resonance, with a deliberately limited starter corpus and source links. Add more through the private Knowledge Studio, choose a target document or use automatic selection, submit authorized transcripts or notes, and approve the proposed changes. No automatic downloading from YouTube. For authorized audio uploads, configure TRANSCRIPTION_URL (an OpenAI-compatible audio transcription endpoint) and TRANSCRIPTION_API_KEY.
 
 The assistant maintains per-player, per-game Markdown memory asynchronously, only saving meaningful facts and question topics. Player memory can be edited manually. Raw chat history is separate.
+
+### Live sources and knowledge gaps
+
+Chat searches curated MCP documents first and may call bounded live search for missing or current information, YouTube links, or map images. Web and video searches use the selected OpenRouter processing model with the OpenRouter web search server tool (at most two requests per answer, five results per request). Live search costs and the asynchronous gap classification call are additional to the main agent's cost threshold. Configure the optional server variable `BRAVE_SEARCH_API_KEY` to show actual image-search thumbnails; otherwise image requests fall back to cited map-page links. Videos open on YouTube rather than embedding a player.
+
+Search results are separate AI SDK data parts populated from provider metadata, not model-generated UI URLs. Admin users can save a result directly in chat. Sources are deduplicated per game, persist across sessions, and are available through the read-only MCP `search_sources` tool. A bookmark is not a verified game fact: Knowledge Studio lets you submit authorized notes and review a proposed Markdown update. No automatic media downloading or transcription is triggered by bookmarking.
+
+An asynchronous processing-model job identifies gaps in curated evidence after admin conversations, even when live search found a useful result. Review open gaps in Knowledge Studio and mark them resolved or dismissed. Classification is heuristic and may miss or duplicate topics.
 
 ## Current implementation
 

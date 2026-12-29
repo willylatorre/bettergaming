@@ -8,7 +8,7 @@ test('AI SDK stream delivers authoritative text and validated generative UI sepa
   emit({type:'tool',name:'search_knowledge'});
   emit({type:'reset'});
   emit({type:'delta',text:'Final answer'});
-  return {content:'Final answer.',ui:[{type:'checklist',title:'Progress',items:['Find item']}],usage:{inputTokens:10,outputTokens:3}};
+  return {content:'Final answer.',ui:[{type:'checklist',title:'Progress',items:['Find item']}],usage:{inputTokens:10,outputTokens:3},liveSources:[{id:'fixture',url:'https://example.com/map',kind:'image'}]};
  });
  const chunks=[];for await(const chunk of stream)chunks.push(chunk);
  assert.ok(chunks.some(c=>c.type==='data-draft'&&c.data.text==='Interim text'));
@@ -16,5 +16,6 @@ test('AI SDK stream delivers authoritative text and validated generative UI sepa
  assert.ok(chunks.some(c=>c.type==='data-status'&&c.transient&&c.data.tool==='search_knowledge'));
  assert.equal(chunks.filter(c=>c.type==='text-delta').map(c=>c.delta).join(''),'Final answer.');
  assert.deepEqual(chunks.find(c=>c.type==='data-ui').data.elements['block-1'],{type:'QuestChecklist',props:{title:'Progress',items:['Find item']},children:[]});
+ assert.equal(chunks.find(c=>c.type==='data-sources').data[0].url,'https://example.com/map');
  assert.ok(chunks.some(c=>c.type==='finish'));
 });

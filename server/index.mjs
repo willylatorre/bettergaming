@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { pipeUIMessageStreamToResponse } from 'ai';
 import { createChatStream } from './chat-stream.mjs';
@@ -23,7 +24,7 @@ const activeChats=new Set();
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.woff2':'font/woff2'};
 async function staticFile(req,res,path){const root=resolve('dist');const abs=resolve(root,'.'+path);if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});let file=abs;try{if(!(await stat(file)).isFile())file=resolve(root,'index.html');}catch{file=resolve(root,'index.html');}try{const data=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':file.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache'});res.end(data);}catch{json(res,503,{error:'Run npm run build first.'});}}
 const server=createServer(async(req,res)=>{
- res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
+ res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://imgs.search.brave.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
  const path=new URL(req.url,'http://localhost').pathname,method=req.method;
  try{
  if(path==='/health'){return json(res,200,{ok:true});}
@@ -41,9 +42,18 @@ const server=createServer(async(req,res)=>{
   const i=z.object({key:z.string().max(300).optional(),chatModel:safeModel,processingModel:safeModel}).parse(await body(req));await query('UPDATE players SET encrypted_key=COALESCE($1,encrypted_key),chat_model=$2,processing_model=$3 WHERE id=$4',[i.key?encrypt(i.key):null,i.chatModel,i.processingModel,p.id]);return json(res,200,{ok:true});
  }
  if(path==='/api/games'&&method==='GET')return json(res,200,(await query('SELECT g.*,COALESCE(pg.progress,\'\') AS progress FROM games g LEFT JOIN player_games pg ON g.id=pg.game_id AND pg.player_id=$1 ORDER BY title',[p.id])).rows);
- const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents)$/);
- if(match){const game=gameIdSchema.parse(match[1]),action=match[2];if(!(await query('SELECT 1 FROM games WHERE id=$1',[game])).rowCount)return json(res,404,{error:'Game not found'});await ensurePlayerGame(p.id,game);
-  if(action==='state'&&method==='GET')return json(res,200,{...(await memory(p.id,game)),messages:(await query('SELECT id,role,content,ui FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game])).rows.reverse()});
+ const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents|sources)$/);
+ if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=(await query('SELECT title FROM games WHERE id=$1',[game])).rows[0];if(!gameRecord)return json(res,404,{error:'Game not found'});await ensurePlayerGame(p.id,game);
+  if(action==='state'&&method==='GET')return json(res,200,{...(await memory(p.id,game)),messages:(await query('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game])).rows.reverse(),savedSources:(await query('SELECT url FROM knowledge_sources WHERE game_id=$1',[game])).rows.map(r=>r.url)});
+  if(action==='sources'&&method==='GET')return json(res,200,(await query('SELECT id,url,title,kind,thumbnail,created_at FROM knowledge_sources WHERE game_id=$1 ORDER BY created_at DESC',[game])).rows);
+  if(action==='sources'&&method==='POST'){
+   if(!p.admin)return json(res,403,{error:'Admin only'});
+   const {id}=z.object({id:z.uuid()}).parse(await body(req));
+   const source=(await query("SELECT entry.source FROM messages CROSS JOIN LATERAL jsonb_array_elements(live_sources) AS entry(source) WHERE player_id=$1 AND game_id=$2 AND role='assistant' AND entry.source->>'id'=$3 LIMIT 1",[p.id,game,id])).rows[0]?.source;
+   if(!source)return json(res,404,{error:'Source not found in your conversation'});
+   await query('INSERT INTO knowledge_sources(id,game_id,url,title,kind,thumbnail,added_by) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,source.url,source.title,source.kind,source.thumbnail,p.id]);
+   return json(res,200,{ok:true,url:source.url});
+  }
   if(action==='documents'&&method==='GET')return json(res,200,(await query('SELECT path,markdown,revision,updated_at FROM documents WHERE game_id=$1 ORDER BY path',[game])).rows);
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));await query('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4',[i.memory,i.progress,p.id,game]);return json(res,200,{ok:true});}
   if(action==='chat'&&method==='POST'){
@@ -53,10 +63,11 @@ const server=createServer(async(req,res)=>{
    res.once('close',onClose);
    try{
     const stream=createChatStream(async emit=>{
-     const answer=await chat({c,game,history,mem:await memory(p.id,game),emit,signal:abort.signal});
+     const answer=await chat({c,game,gameTitle:gameRecord.title,history,mem:await memory(p.id,game),emit,signal:abort.signal});
      if(abort.signal.aborted)throw Error('Client disconnected.');
-     await query("INSERT INTO messages(player_id,game_id,role,content,ui) VALUES($1,$2,'assistant',$3,$4)",[p.id,game,answer.content,JSON.stringify(answer.ui)]);
+     await query("INSERT INTO messages(player_id,game_id,role,content,ui,live_sources) VALUES($1,$2,'assistant',$3,$4,$5)",[p.id,game,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[])]);
      await enqueue(p.id,game,'memory',{question:i.message,answer:answer.content});
+     if(p.admin)await enqueue(p.id,game,'gap',{question:i.message,answer:answer.content,evidence:answer.evidence,liveSources:answer.liveSources?.map(({url,title})=>({url,title}))});
      return answer;
     });
     await pipeUIMessageStreamToResponse({response:res,stream,headers:{'X-Accel-Buffering':'no','Cache-Control':'no-cache'},keepAliveMs:15000});
@@ -65,6 +76,9 @@ const server=createServer(async(req,res)=>{
   }
  }
  if(path.startsWith('/api/admin/')){if(!p.admin)return json(res,403,{error:'Admin only'});
+  if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
+  const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
+  if(gap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,gap[1],p.id]);return json(res,200,{ok:true});}
   if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT id,game_id,kind,status,payload->>'source' AS source,payload->>'path' AS path,result,error,created_at FROM jobs WHERE player_id=$1 AND kind='ingestion' ORDER BY created_at DESC LIMIT 50",[p.id])).rows);
   if(path==='/api/admin/transcribe'&&method==='POST'){
    if(!process.env.TRANSCRIPTION_URL)return json(res,503,{error:'Configure TRANSCRIPTION_URL and TRANSCRIPTION_API_KEY on the server to enable audio transcription.'});

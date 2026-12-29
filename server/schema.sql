@@ -25,3 +25,23 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs(status,created_at);
 CREATE INDEX IF NOT EXISTS messages_player_game_idx ON messages(player_id,game_id,id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS live_sources jsonb NOT NULL DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS knowledge_sources (
+ id uuid PRIMARY KEY, game_id text NOT NULL REFERENCES games(id), url text NOT NULL,
+ title text NOT NULL, kind text NOT NULL CHECK(kind IN ('web','video','image')), thumbnail text,
+ added_by uuid NOT NULL REFERENCES players(id), created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(game_id,url)
+);
+CREATE TABLE IF NOT EXISTS knowledge_gaps (
+ id uuid PRIMARY KEY, player_id uuid NOT NULL REFERENCES players(id), game_id text NOT NULL REFERENCES games(id),
+ topic text NOT NULL, question text NOT NULL, reason text NOT NULL,
+ status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved','dismissed')),
+ occurrences integer NOT NULL DEFAULT 1, updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(player_id,game_id,topic)
+);
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='jobs'::regclass AND conname='jobs_kind_check' AND pg_get_constraintdef(oid) NOT LIKE '%gap%') THEN
+  ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;
+  ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK(kind IN ('memory','ingestion','gap'));
+ END IF;
+END $$;
