@@ -3,6 +3,7 @@ const normalize = pathname => pathname.replace(/\/+$/, '') || '/';
 export function routeForPath(pathname) {
   switch (normalize(pathname)) {
     case '/': return 'landing';
+    case '/pricing': return 'pricing';
     case '/games': return 'games';
     case '/community/review': return 'community-review';
     case '/app': return 'workspace';
