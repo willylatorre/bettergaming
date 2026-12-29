@@ -11,6 +11,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  const {communityExport}=await import('../server/community-export.mjs');
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
  const {createKnowledgeServer}=await import('../server/knowledge.mjs');
+ const {applyMemoryExtraction,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,listMemoryItems,storedMemoryContext}=await import('../server/memory-items.mjs');
  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
  const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
  const admin=randomUUID(),alice=randomUUID(),bob=randomUUID();
@@ -150,6 +151,43 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.equal(claims.find(r=>r.status==='rejected').reason.status,429);
   await releaseTranscription(claims.find(r=>r.status==='fulfilled').value);
   const nextClaim=await reserveTranscription(alice);await releaseTranscription(nextClaim);
+
+  // Structured player memory: migration, extraction history, user precedence and isolation.
+  await query('DELETE FROM memory_items WHERE player_id=$1 AND game_id=$2',[alice,local.id]);
+  await query('INSERT INTO player_games(player_id,game_id,memory,progress) VALUES($1,$2,$3,$4) ON CONFLICT(player_id,game_id) DO UPDATE SET memory=EXCLUDED.memory,progress=EXCLUDED.progress',[alice,local.id,'Legacy memory note','Chapter 2']);
+  await init();
+  let memoryRows=await listMemoryItems(alice,local.id);
+  assert.ok(memoryRows.some(item=>item.kind==='decision'&&item.content==='Legacy memory note'&&item.edited_by==='migration'));
+  const migratedProgress=memoryRows.find(item=>item.kind==='progress');
+  assert.equal(migratedProgress.content,'Chapter 2');assert.equal(migratedProgress.edited_by,'migration');
+  await init();
+  assert.equal((await listMemoryItems(alice,local.id)).length,memoryRows.length);
+  const sourceMessage=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[alice,local.id,'I finished chapter 3 with Rain.'])).rows[0];
+  const beforeExtraction=(await query('SELECT memory_revision FROM player_games WHERE player_id=$1 AND game_id=$2',[alice,local.id])).rows[0].memory_revision;
+  await applyMemoryExtraction({playerId:alice,gameId:local.id,expectedRevision:beforeExtraction,userMessageId:sourceMessage.id,operations:[{op:'SUPERSEDE',kind:'progress',content:'Finished chapter 3',evidence:'finished chapter 3',target_id:migratedProgress.id,source_message_id:sourceMessage.id}]});
+  memoryRows=await listMemoryItems(alice,local.id);
+  const newProgress=memoryRows.find(item=>item.kind==='progress'&&item.status==='active');
+  const oldProgress=memoryRows.find(item=>item.id===migratedProgress.id);
+  assert.equal(newProgress.content,'Finished chapter 3');assert.equal(newProgress.source_message_id,sourceMessage.id);assert.equal(newProgress.evidence,'finished chapter 3');assert.equal(newProgress.edited_by,'extractor');
+  assert.equal(oldProgress.status,'superseded');assert.equal(oldProgress.superseded_by,newProgress.id);
+  assert.equal((await storedMemoryContext(alice,local.id)).progress,'Finished chapter 3');
+  const revisionAfterExtraction=(await query('SELECT memory_revision FROM player_games WHERE player_id=$1 AND game_id=$2',[alice,local.id])).rows[0].memory_revision;
+  assert.equal(revisionAfterExtraction,beforeExtraction+1);
+  await assert.rejects(applyMemoryExtraction({playerId:alice,gameId:local.id,expectedRevision:revisionAfterExtraction,userMessageId:sourceMessage.id,operations:[{op:'ADD',kind:'progress',content:'Finished chapter 4',evidence:'You finished chapter 4'}]}),/quote the user message/);
+  assert.equal((await query('SELECT memory_revision FROM player_games WHERE player_id=$1 AND game_id=$2',[alice,local.id])).rows[0].memory_revision,revisionAfterExtraction);
+  const manual=await addManualMemoryItem(alice,local.id,{kind:'preference',content:'Use Rain'});
+  const manualItem=manual.items.find(item=>item.edited_by==='user'&&item.status==='active');
+  assert.equal(manualItem.content,'Use Rain');
+  await assert.rejects(applyMemoryExtraction({playerId:alice,gameId:local.id,expectedRevision:manual.memory_revision,userMessageId:sourceMessage.id,operations:[{op:'UPDATE',kind:'preference',content:'Avoid Rain',evidence:'finished chapter 3',target_id:manualItem.id}]}),/User-edited memory/);
+  assert.equal((await listMemoryItems(alice,local.id)).find(item=>item.id===manualItem.id).content,'Use Rain');
+  await assert.rejects(editManualMemoryItem(bob,local.id,manualItem.id,{kind:'preference',content:'Hijack'}),/Memory item not found/);
+  await assert.rejects(editManualMemoryItem(alice,community.id,manualItem.id,{kind:'preference',content:'Wrong game'}),/Memory item not found/);
+  const edited=await editManualMemoryItem(alice,local.id,manualItem.id,{kind:'preference',content:'Use Rain and Fina'});
+  const editedItem=edited.items.find(item=>item.status==='active'&&item.content==='Use Rain and Fina');
+  assert.equal(editedItem.edited_by,'user');assert.equal(edited.items.find(item=>item.id===manualItem.id).superseded_by,editedItem.id);
+  const deleted=await deleteManualMemoryItem(alice,local.id,editedItem.id);
+  assert.equal(deleted.items.find(item=>item.id===editedItem.id).status,'superseded');
+  assert.ok(!(await storedMemoryContext(alice,local.id)).items.some(item=>item.content==='Use Rain and Fina'));
   
   
   

@@ -19,6 +19,32 @@ CREATE TABLE IF NOT EXISTS messages (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, player_id uuid NOT NULL REFERENCES players(id), game_id text NOT NULL REFERENCES games(id),
  role text NOT NULL CHECK(role IN ('user','assistant')), content text NOT NULL, ui jsonb, created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS memory_items (
+ id uuid PRIMARY KEY,
+ player_id uuid NOT NULL REFERENCES players(id),
+ game_id text NOT NULL REFERENCES games(id),
+ kind text NOT NULL CHECK(kind IN ('progress','goal','preference','question_topic','decision')),
+ content text NOT NULL CHECK(char_length(content) BETWEEN 1 AND 12000),
+ status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded')),
+ source_message_id bigint REFERENCES messages(id),
+ evidence text CHECK(evidence IS NULL OR char_length(evidence)<=1000),
+ edited_by text NOT NULL CHECK(edited_by IN ('extractor','user','migration')),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ superseded_by uuid REFERENCES memory_items(id)
+);
+CREATE INDEX IF NOT EXISTS memory_items_player_game_status_idx ON memory_items(player_id,game_id,status);
+-- Preserve legacy summaries as items once; later edits and extraction own the rows.
+INSERT INTO memory_items(id,player_id,game_id,kind,content,edited_by)
+ SELECT gen_random_uuid(),pg.player_id,pg.game_id,'decision',btrim(pg.memory),'migration'
+ FROM player_games pg
+ WHERE btrim(pg.memory)<>'' AND NOT EXISTS (SELECT 1 FROM memory_items mi WHERE mi.player_id=pg.player_id AND mi.game_id=pg.game_id)
+ ON CONFLICT DO NOTHING;
+INSERT INTO memory_items(id,player_id,game_id,kind,content,edited_by)
+ SELECT gen_random_uuid(),pg.player_id,pg.game_id,'progress',btrim(pg.progress),'migration'
+ FROM player_games pg
+ WHERE btrim(pg.progress)<>'' AND NOT EXISTS (SELECT 1 FROM memory_items mi WHERE mi.player_id=pg.player_id AND mi.game_id=pg.game_id AND mi.kind='progress')
+ ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS jobs (
  id uuid PRIMARY KEY, player_id uuid NOT NULL REFERENCES players(id), game_id text NOT NULL REFERENCES games(id),
  kind text NOT NULL CHECK(kind IN ('memory','ingestion')), status text NOT NULL DEFAULT 'queued',

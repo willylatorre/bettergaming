@@ -1,0 +1,353 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { db, query } from './store.mjs';
+
+export const MEMORY_KINDS = ['progress', 'goal', 'preference', 'question_topic', 'decision'];
+export const MEMORY_OPERATIONS = ['ADD', 'UPDATE', 'SUPERSEDE', 'NOOP'];
+export const MAX_MEMORY_CONTENT = 12000;
+export const MAX_MEMORY_EVIDENCE = 1000;
+
+const failure = (message, status = 400) => Object.assign(Error(message), { status });
+
+const numericId = z.union([
+  z.number().int().positive(),
+  z.string().trim().regex(/^\d+$/).transform(Number),
+]);
+
+const operationSchema = z.object({
+  op: z.string().transform(value => value.trim().toUpperCase()).refine(value => MEMORY_OPERATIONS.includes(value), 'Unsupported memory operation'),
+  kind: z.enum(MEMORY_KINDS).optional(),
+  content: z.string().max(MAX_MEMORY_CONTENT).optional(),
+  evidence: z.string().max(MAX_MEMORY_EVIDENCE).optional(),
+  target_id: z.string().uuid().optional(),
+  targetId: z.string().uuid().optional(),
+  source_message_id: numericId.optional(),
+  sourceMessageId: numericId.optional(),
+});
+
+const extractionSchema = z.object({ operations: z.array(operationSchema).max(20) });
+
+export function parseMemoryExtraction(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(text).trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, ''));
+  } catch {
+    throw failure('Memory extraction returned invalid JSON.');
+  }
+  return extractionSchema.parse(parsed).operations.map(operation => ({
+    op: operation.op,
+    kind: operation.kind,
+    content: operation.content,
+    evidence: operation.evidence,
+    targetId: operation.target_id || operation.targetId,
+    sourceMessageId: operation.source_message_id ?? operation.sourceMessageId,
+  }));
+}
+
+function normalizedQuote(value) {
+  return String(value || '').toLowerCase().replace(/[`"'“”‘’]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+export function evidenceTraceable(evidence, userMessage) {
+  const quote = normalizedQuote(evidence);
+  const message = normalizedQuote(userMessage);
+  return quote.length >= 2 && message.includes(quote);
+}
+
+export function renderMemorySummary(items) {
+  return items
+    .filter(item => item.status === 'active')
+    .map(item => `- [${item.kind}] ${String(item.content).trim()}`)
+    .join('\n');
+}
+
+export function currentProgress(items, fallback = '') {
+  const progress = items.filter(item => item.status === 'active' && item.kind === 'progress');
+  return progress.length ? progress.at(-1).content : fallback;
+}
+
+export function buildMemoryContext({ progress = '', items = [] }) {
+  return {
+    progress,
+    items: items
+      .filter(item => item.status === 'active')
+      .map(item => ({
+        kind: item.kind,
+        content: item.content,
+        ...(item.evidence ? { evidence: item.evidence } : {}),
+        edited_by: item.edited_by,
+      })),
+  };
+}
+
+/**
+ * Validate model operations against the actual user message and active items,
+ * producing concrete insert/update/supersede actions for the database layer.
+ */
+export function planMemoryOperations({ operations = [], items = [], userMessage, sourceMessageId }) {
+  const active = new Map(items.filter(item => item.status === 'active').map(item => [item.id, { ...item }]));
+  const superseded = new Set();
+  const actions = [];
+  let progressPlaceholder = null;
+
+  for (const raw of operations) {
+    if (!raw || typeof raw !== 'object') throw failure('Invalid memory operation.');
+    const operation = operationSchema.parse(raw);
+    if (operation.op === 'NOOP') continue;
+    const targetId = operation.target_id || operation.targetId;
+    const suppliedSourceId = operation.source_message_id ?? operation.sourceMessageId;
+    if (suppliedSourceId !== undefined && String(suppliedSourceId) !== String(sourceMessageId)) {
+      throw failure('Memory source message does not match the user message.');
+    }
+    const kind = operation.kind;
+    const content = operation.content?.trim();
+    const evidence = operation.evidence?.trim();
+    if (!kind || !MEMORY_KINDS.includes(kind)) throw failure('Memory operation kind is invalid.');
+    if (!content || content.length > MAX_MEMORY_CONTENT) throw failure('Memory item content is invalid.');
+    if (!evidence || evidence.length > MAX_MEMORY_EVIDENCE || !evidenceTraceable(evidence, userMessage)) {
+      throw failure('Memory evidence must quote the user message.');
+    }
+
+    const requireTarget = () => {
+      if (!targetId) throw failure('Memory operation requires a target item.');
+      const target = active.get(targetId);
+      if (!target || superseded.has(targetId)) throw failure('Memory target item is not active.');
+      if (target.edited_by === 'user') throw failure('User-edited memory cannot be overwritten by extraction.');
+      return target;
+    };
+
+    if (kind === 'progress') {
+      if (progressPlaceholder) throw failure('Multiple progress updates in one extraction are not supported.');
+      let target = null;
+      if (operation.op === 'UPDATE' || operation.op === 'SUPERSEDE') {
+        target = requireTarget();
+        if (target.kind !== 'progress') throw failure('Progress operations must target a progress item.');
+      }
+      const existingProgress = [...active.values()].find(item => item.kind === 'progress' && !superseded.has(item.id) && item.id !== target?.id);
+      if (!target && existingProgress) {
+        if (existingProgress.edited_by === 'user') throw failure('User-edited progress cannot be overwritten by extraction.');
+        target = existingProgress;
+      }
+      if (target) {
+        superseded.add(target.id);
+        actions.push({ type: 'supersede', target_id: target.id, kind, content, evidence, source_message_id: sourceMessageId });
+      } else {
+        actions.push({ type: 'insert', kind, content, evidence, source_message_id: sourceMessageId });
+      }
+      progressPlaceholder = true;
+      continue;
+    }
+
+    if (operation.op === 'ADD') {
+      actions.push({ type: 'insert', kind, content, evidence, source_message_id: sourceMessageId });
+    } else if (operation.op === 'UPDATE') {
+      const target = requireTarget();
+      active.set(target.id, { ...target, kind, content, evidence });
+      actions.push({ type: 'update', target_id: target.id, kind, content, evidence, source_message_id: sourceMessageId });
+    } else if (operation.op === 'SUPERSEDE') {
+      const target = requireTarget();
+      superseded.add(target.id);
+      actions.push({ type: 'supersede', target_id: target.id, kind, content, evidence, source_message_id: sourceMessageId });
+    }
+  }
+  return actions;
+}
+
+async function lockPlayerGame(sql, playerId, gameId) {
+  const row = (await sql('SELECT memory,progress,memory_revision FROM player_games WHERE player_id=$1 AND game_id=$2 FOR UPDATE', [playerId, gameId])).rows[0];
+  if (!row) throw failure('Game not found', 404);
+  return row;
+}
+
+async function activeItems(sql, playerId, gameId) {
+  return (await sql("SELECT * FROM memory_items WHERE player_id=$1 AND game_id=$2 AND status='active' ORDER BY created_at,id", [playerId, gameId])).rows;
+}
+
+async function allItems(sql, playerId, gameId) {
+  return (await sql('SELECT * FROM memory_items WHERE player_id=$1 AND game_id=$2 ORDER BY created_at,id', [playerId, gameId])).rows;
+}
+
+async function commitSummary(sql, playerId, gameId) {
+  const items = await allItems(sql, playerId, gameId);
+  const memory = renderMemorySummary(items);
+  const progress = currentProgress(items, '');
+  const updated = await sql('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4 RETURNING memory,progress,memory_revision', [memory, progress, playerId, gameId]);
+  return { ...updated.rows[0], items };
+}
+
+async function insertItem(sql, playerId, gameId, item, editedBy) {
+  const id = randomUUID();
+  await sql(
+    'INSERT INTO memory_items(id,player_id,game_id,kind,content,status,source_message_id,evidence,edited_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [id, playerId, gameId, item.kind, item.content, 'active', item.source_message_id || null, item.evidence || null, editedBy]
+  );
+  return id;
+}
+
+async function applyActions(sql, playerId, gameId, actions, editedBy) {
+  for (const action of actions) {
+    if (action.type === 'insert') {
+      await insertItem(sql, playerId, gameId, action, editedBy);
+    } else if (action.type === 'update') {
+      const result = await sql(
+        "UPDATE memory_items SET kind=$1,content=$2,evidence=$3,source_message_id=$4,edited_by=$5,updated_at=now() WHERE id=$6 AND player_id=$7 AND game_id=$8 AND status='active' AND edited_by<>'user'",
+        [action.kind, action.content, action.evidence || null, action.source_message_id || null, editedBy, action.target_id, playerId, gameId]
+      );
+      if (!result.rowCount) throw failure('Memory target item is not active or is user-edited.');
+    } else if (action.type === 'supersede') {
+      const newId = await insertItem(sql, playerId, gameId, action, editedBy);
+      const result = await sql(
+        "UPDATE memory_items SET status='superseded',superseded_by=$1,updated_at=now() WHERE id=$2 AND player_id=$3 AND game_id=$4 AND status='active' AND edited_by<>'user'",
+        [newId, action.target_id, playerId, gameId]
+      );
+      if (!result.rowCount) throw failure('Memory target item is not active or is user-edited.');
+    }
+  }
+}
+
+export async function listMemoryItems(playerId, gameId, sql = query) {
+  return (await sql('SELECT * FROM memory_items WHERE player_id=$1 AND game_id=$2 ORDER BY created_at,id', [playerId, gameId])).rows;
+}
+
+export async function storedMemoryContext(playerId, gameId, sql = query) {
+  const summary = (await sql('SELECT progress FROM player_games WHERE player_id=$1 AND game_id=$2', [playerId, gameId])).rows[0];
+  const items = await listMemoryItems(playerId, gameId, sql);
+  return buildMemoryContext({ progress: summary?.progress || '', items });
+}
+
+export async function applyMemoryExtraction({ playerId, gameId, expectedRevision, operations, userMessageId }) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const sql = client.query.bind(client);
+    const old = await lockPlayerGame(sql, playerId, gameId);
+    if (expectedRevision !== undefined && expectedRevision !== null && Number(old.memory_revision) !== Number(expectedRevision)) {
+      throw failure('Memory changed during extraction; review or retry.', 409);
+    }
+    const message = (await sql("SELECT id,content FROM messages WHERE id=$1 AND player_id=$2 AND game_id=$3 AND role='user'", [userMessageId, playerId, gameId])).rows[0];
+    if (!message) throw failure('Source user message is missing or out of scope.');
+    const items = await activeItems(sql, playerId, gameId);
+    const actions = planMemoryOperations({ operations, items, userMessage: message.content, sourceMessageId: message.id });
+    if (!actions.length) {
+      await client.query('COMMIT');
+      return { saved: false, noop: true };
+    }
+    await applyActions(sql, playerId, gameId, actions, 'extractor');
+    const summary = await commitSummary(sql, playerId, gameId);
+    await client.query('COMMIT');
+    return { saved: true, summary };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function addManualMemoryItem(playerId, gameId, { kind, content, evidence = null }) {
+  const value = content?.trim(), quote = evidence?.trim() || null;
+  if (!MEMORY_KINDS.includes(kind) || !value || value.length > MAX_MEMORY_CONTENT) throw failure('Memory item content is invalid.');
+  if (quote && quote.length > MAX_MEMORY_EVIDENCE) throw failure('Memory evidence is too long.');
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const sql = client.query.bind(client);
+    const old = await lockPlayerGame(sql, playerId, gameId);
+    let actions;
+    if (kind === 'progress') {
+      const existing = (await activeItems(sql, playerId, gameId)).find(item => item.kind === 'progress');
+      actions = existing
+        ? [{ type: 'supersede', target_id: existing.id, kind, content: value, evidence: quote }]
+        : [{ type: 'insert', kind, content: value, evidence: quote }];
+    } else actions = [{ type: 'insert', kind, content: value, evidence: quote }];
+    // Manual edits may supersede user or extractor items; bypass extraction's user-item guard.
+    for (const action of actions) {
+      if (action.type === 'supersede') {
+        const newId = await insertItem(sql, playerId, gameId, action, 'user');
+        await sql("UPDATE memory_items SET status='superseded',superseded_by=$1,updated_at=now() WHERE id=$2 AND player_id=$3 AND game_id=$4 AND status='active'", [newId, action.target_id, playerId, gameId]);
+      } else await insertItem(sql, playerId, gameId, action, 'user');
+    }
+    const summary = await commitSummary(sql, playerId, gameId);
+    await client.query('COMMIT');
+    return summary;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function editManualMemoryItem(playerId, gameId, itemId, { kind, content }) {
+  const value = content?.trim();
+  if (!MEMORY_KINDS.includes(kind) || !value || value.length > MAX_MEMORY_CONTENT) throw failure('Memory item content is invalid.');
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const sql = client.query.bind(client);
+    const old = await lockPlayerGame(sql, playerId, gameId);
+    const target = (await sql("SELECT * FROM memory_items WHERE id=$1 AND player_id=$2 AND game_id=$3 AND status='active' FOR UPDATE", [itemId, playerId, gameId])).rows[0];
+    if (!target) throw failure('Memory item not found', 404);
+    const newId = await insertItem(sql, playerId, gameId, { kind, content: value, evidence: target.evidence, source_message_id: target.source_message_id }, 'user');
+    await sql("UPDATE memory_items SET status='superseded',superseded_by=$1,updated_at=now() WHERE id=$2 AND player_id=$3 AND game_id=$4", [newId, itemId, playerId, gameId]);
+    const summary = await commitSummary(sql, playerId, gameId);
+    await client.query('COMMIT');
+    return summary;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function deleteManualMemoryItem(playerId, gameId, itemId) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const sql = client.query.bind(client);
+    const old = await lockPlayerGame(sql, playerId, gameId);
+    const updated = await sql("UPDATE memory_items SET status='superseded',updated_at=now() WHERE id=$1 AND player_id=$2 AND game_id=$3 AND status='active'", [itemId, playerId, gameId]);
+    if (!updated.rowCount) throw failure('Memory item not found', 404);
+    const summary = await commitSummary(sql, playerId, gameId);
+    await client.query('COMMIT');
+    return summary;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function saveLegacyMemory(playerId, gameId, { progress, memory }) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const sql = client.query.bind(client);
+    const old = await lockPlayerGame(sql, playerId, gameId);
+    const currentItems = await activeItems(sql, playerId, gameId);
+    let currentMemory = renderMemorySummary(await allItems(sql, playerId, gameId));
+    if (typeof progress === 'string' && progress.trim() !== old.progress) {
+      const value = progress.trim();
+      const existing = currentItems.find(item => item.kind === 'progress');
+      if (existing) {
+        await sql("UPDATE memory_items SET status='superseded',updated_at=now() WHERE id=$1 AND player_id=$2 AND game_id=$3 AND status='active'", [existing.id, playerId, gameId]);
+      }
+      if (value) await insertItem(sql, playerId, gameId, { kind: 'progress', content: value }, 'user');
+    }
+    if (typeof memory === 'string' && memory.trim() !== currentMemory.trim()) {
+      const existing = currentItems.find(item => item.kind === 'decision' && item.edited_by === 'user');
+      if (existing) await sql("UPDATE memory_items SET status='superseded',updated_at=now() WHERE id=$1 AND player_id=$2 AND game_id=$3 AND status='active'", [existing.id, playerId, gameId]);
+      if (memory.trim()) await insertItem(sql, playerId, gameId, { kind: 'decision', content: memory.trim() }, 'user');
+    }
+    const summary = await commitSummary(sql, playerId, gameId);
+    await client.query('COMMIT');
+    return summary;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
