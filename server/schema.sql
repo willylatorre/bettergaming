@@ -120,3 +120,20 @@ CREATE TABLE IF NOT EXISTS transcription_requests (
  finished_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS transcription_player_created_idx ON transcription_requests(player_id,created_at);
+
+-- Explicit coverage of original community guide prose. Null indicates no
+-- blanket assertion about that revision's rights (older licensed portions
+-- retain their existing licenses).
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS license text CHECK(license IS NULL OR license='CC-BY-SA-4.0');
+ALTER TABLE document_revisions ADD COLUMN IF NOT EXISTS license text CHECK(license IS NULL OR license='CC-BY-SA-4.0');
+CREATE OR REPLACE FUNCTION snapshot_document_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF NEW.revision=OLD.revision AND NEW.markdown=OLD.markdown THEN RETURN NEW; END IF;
+  IF NEW.revision<>OLD.revision+1 THEN RAISE EXCEPTION 'Document revision must advance by one'; END IF;
+ END IF;
+ INSERT INTO document_revisions(game_id,path,revision,markdown,created_at,license)
+ VALUES(NEW.game_id,NEW.path,NEW.revision,NEW.markdown,NEW.updated_at,NEW.license);
+ RETURN NEW;
+END;
+$$;

@@ -67,17 +67,17 @@ async function removeHub(sql,actor,game,hub){
  if(!removed.rowCount)throw failure('KnowledgeHub link changed; submit a new proposal.');
  await sql('INSERT INTO knowledge_hub_removals(game_id,url,removed_by) VALUES($1,$2,$3) ON CONFLICT(game_id,url) DO UPDATE SET removed_by=EXCLUDED.removed_by,removed_at=now()',[game,removed.rows[0].url,actor]);
 }
-export async function mergeDocument(sql,job,result,actor=job.player_id){
+export async function mergeDocument(sql,job,result,actor=job.player_id,license=null){
  // Serialize new-document inserts and competing revisions for the same game.
  await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[job.game_id]);
  const current=(await sql('SELECT revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[job.game_id,result.path])).rows[0];
  if((current?.revision||0)!==result.baseRevision)throw failure('Document changed; retry to regenerate against the latest revision.');
- if(current)await sql('UPDATE documents SET markdown=$3,revision=revision+1,updated_at=now() WHERE game_id=$1 AND path=$2',[job.game_id,result.path,result.markdown]);
- else await sql('INSERT INTO documents(game_id,path,markdown) VALUES($1,$2,$3)',[job.game_id,result.path,result.markdown]);
+ if(current)await sql('UPDATE documents SET markdown=$3,revision=revision+1,updated_at=now(),license=$4 WHERE game_id=$1 AND path=$2',[job.game_id,result.path,result.markdown,license]);
+ else await sql('INSERT INTO documents(game_id,path,markdown,license) VALUES($1,$2,$3,$4)',[job.game_id,result.path,result.markdown,license]);
  await sql("UPDATE document_revisions SET kind='ingestion',actor_id=$4,contributor_id=$5,job_id=$6,summary=$7,provenance=$8 WHERE game_id=$1 AND path=$2 AND revision=$3",
  [job.game_id,result.path,result.baseRevision+1,actor??null,job.player_id??null,job.id??null,result.summary||'',JSON.stringify(result.provenance||{})]);
 }
-export async function reviewContribution(id,reviewer,action){
+export async function reviewContribution(id,reviewer,action,{licenseVerified=false}={}){
  return transaction(async sql=>{
   if(!(await sql('SELECT 1 FROM players WHERE id=$1 AND admin=true',[reviewer])).rowCount)throw failure('Admin only',403);
   const job=(await sql("SELECT j.*,g.scope,g.publication FROM jobs j JOIN games g ON g.id=j.game_id WHERE j.id=$1 AND g.scope='community' AND j.kind IN ('ingestion','game','source','hub') FOR UPDATE OF j",[id])).rows[0];
@@ -88,7 +88,10 @@ export async function reviewContribution(id,reviewer,action){
   if(job.status!=='review')throw failure('Contribution is not awaiting review.');
   if(action==='approve'){
    if(job.kind!=='game'&&job.publication!=='published')throw failure('Approve the game first.');
-   if(job.kind==='ingestion')await mergeDocument(sql,job,job.result,reviewer);
+   if(job.kind==='ingestion'){
+    if(licenseVerified&&job.payload.licenseGranted!==true)throw failure('The contributor has not granted a guide license.',400);
+    await mergeDocument(sql,job,job.result,reviewer,licenseVerified?'CC-BY-SA-4.0':null);
+   }
    else if(job.kind==='game')await sql("UPDATE games SET publication='published',owner_id=NULL WHERE id=$1 AND publication='pending'",[job.game_id]);
    else if(job.kind==='hub'&&job.payload.operation==='remove')await removeHub(sql,reviewer,job.game_id,job.payload);
    else await mergeLink(sql,job.player_id,job.game_id,job.kind,job.payload);
