@@ -10,6 +10,7 @@ import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler } from './auth.mjs';
 import { config,chat,defaultModel,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
+import {safeSourceUrl} from './source-fetch.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,reviewContribution} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
@@ -109,7 +110,7 @@ const server=createServer(async(req,res)=>{
    const parsed=await result.json();if(typeof parsed.text!=='string')return json(res,502,{error:'Transcription service returned no text.'});
    return json(res,200,{text:parsed.text.slice(0,120000)});
   }
-  if(path==='/api/studio/ingest'&&method==='POST'){const i=z.object({game:gameIdSchema,path:z.union([documentPathSchema,z.literal('auto')]),source:z.url().max(2000).refine(x=>/^https?:\/\//.test(x)),text:z.string().trim().min(20).max(120000),authorized:z.literal(true)}).parse(await body(req));if(!await getVisibleGame(i.game,p.id))return json(res,404,{error:'Game not found'});if(!config(p).key)return json(res,400,{error:'Configure OpenRouter first.'});const id=await enqueue(p.id,i.game,'ingestion',{path:i.path,source:i.source,text:i.text});return json(res,202,{id});}
+  if(path==='/api/studio/ingest'&&method==='POST'){const i=z.object({game:gameIdSchema,path:z.union([documentPathSchema,z.literal('auto')]),source:z.url().max(2000).refine(x=>/^https:\/\//.test(x)),text:z.string().trim().max(120000).optional(),fetchSource:z.boolean().optional(),authorized:z.literal(true)}).refine(x=>x.fetchSource||x.text?.length>=20,{message:'Add authorized notes or select fetch from URL.'}).parse(await body(req));safeSourceUrl(i.source);if(!await getVisibleGame(i.game,p.id))return json(res,404,{error:'Game not found'});if(!config(p).key)return json(res,400,{error:'Configure OpenRouter first.'});const id=await enqueue(p.id,i.game,'ingestion',{path:i.path,source:i.source,text:i.text||'',fetchSource:!!i.fetchSource});return json(res,202,{id});}
  if(path.startsWith('/api/admin/')){if(!p.admin)return json(res,403,{error:'Admin only'});
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);

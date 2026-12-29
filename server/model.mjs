@@ -48,9 +48,9 @@ function safeRouterError(error){
  const code=Number(error?.statusCode??error?.status);
  return Error(Number.isInteger(code)&&code>=400&&code<=599?'OpenRouter request failed ('+code+'). Check the key and model.':'OpenRouter request did not complete. Check model availability and try again.');
 }
-export async function complete(c,messages){
+export async function complete(c,messages,{maxCompletionTokens=3500}={}){
  try{
-  const result=await routerFor(c.key).chat.send({chatRequest:{model:c.processing,messages,temperature:0.2,maxCompletionTokens:3500,stream:false}});
+  const result=await routerFor(c.key).chat.send({chatRequest:{model:c.processing,messages,temperature:0.2,maxCompletionTokens,stream:false}});
   return result.choices?.[0]?.message?.content||'';
  }catch(error){throw safeRouterError(error);}
 }
