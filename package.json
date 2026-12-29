@@ -1,0 +1,31 @@
+{
+  "name": "bettergaming",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch server/index.mjs",
+    "build": "vite build",
+    "start": "node server/index.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@better-auth/mcp": "^1.7.21",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "better-auth": "^1.7.21",
+    "lucide-react": "0.544.0",
+    "pg": "8.16.3",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-markdown": "10.1.0",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "vite": "7.3.6"
+  },
+  "overrides": {
+    "kysely": "0.29.8",
+    "set-cookie-parser": "2.7.2",
+    "@better-auth/oauth-provider": "1.7.21"
+  }
+}

@@ -1,0 +1,40 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?required}
+      APP_ORIGIN: ${APP_ORIGIN:?required}
+      APP_SECRET: ${APP_SECRET:?required}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?required}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TRANSCRIPTION_URL: ${TRANSCRIPTION_URL:-}
+      TRANSCRIPTION_API_KEY: ${TRANSCRIPTION_API_KEY:-}
+      CHAT_MODEL: ${CHAT_MODEL:-anthropic/claude-sonnet-4.6}
+      PROCESSING_MODEL: ${PROCESSING_MODEL:-anthropic/claude-sonnet-4.6}
+    expose: ["3000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bettergaming
+      POSTGRES_USER: bettergaming
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U bettergaming -d bettergaming"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  pgdata:
