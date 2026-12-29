@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { query,init,memory,enqueue,ensurePlayerGame } from './store.mjs';
 import { encrypt } from './security.mjs';
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler } from './auth.mjs';
-import { config,chat,defaultModel } from './model.mjs';
+import { config,chat,defaultModel,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick,approveJob } from './jobs.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
@@ -34,6 +34,7 @@ const server=createServer(async(req,res)=>{
  if(method!=='GET' && req.headers.origin && req.headers.origin!==origin && !(process.env.NODE_ENV!=='production'&&req.headers.origin==='http://localhost:5173'))return json(res,403,{error:'Origin not allowed'});
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});
  if(path==='/api/me'&&method==='GET')return json(res,200,{email:p.email,admin:p.admin,hasKey:!!(p.encrypted_key||process.env.OPENROUTER_API_KEY),chatModel:p.chat_model||process.env.CHAT_MODEL||defaultModel,processingModel:p.processing_model||process.env.PROCESSING_MODEL||defaultModel});
+ if(path==='/api/models'&&method==='GET')return json(res,200,await listModels());
  if(path==='/api/settings'&&method==='POST'){
   const i=z.object({key:z.string().max(300).optional(),chatModel:safeModel,processingModel:safeModel}).parse(await body(req));await query('UPDATE players SET encrypted_key=COALESCE($1,encrypted_key),chat_model=$2,processing_model=$3 WHERE id=$4',[i.key?encrypt(i.key):null,i.chatModel,i.processingModel,p.id]);return json(res,200,{ok:true});
  }

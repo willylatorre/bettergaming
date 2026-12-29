@@ -3,6 +3,35 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createKnowledgeServer } from './knowledge.mjs';
 import { decrypt } from './security.mjs';
 import { uiPrompt,splitAnswer } from './ui.mjs';
+const autoModel={id:'openrouter/auto',name:'OpenRouter Auto',chat:true,input:null,output:null};
+const perMillion=value=>{if(value==null||String(value).trim()==='')return null;const n=Number(value);return Number.isFinite(n)&&n>=0&&Number.isFinite(n*1e6)?Number((n*1e6).toPrecision(12)):null;};
+export function normalizeModels(rows){
+ const models=new Map();
+ for(const m of rows){
+  if(!m||typeof m.id!=='string'||!/^([a-z0-9._-]+)\/[a-zA-Z0-9._:-]+$/.test(m.id)||m.id.length>120||m.id===autoModel.id)continue;
+  if(!m.architecture?.input_modalities?.includes('text')||!m.architecture?.output_modalities?.includes('text'))continue;
+  const parameters=Array.isArray(m.supported_parameters)?m.supported_parameters:[];
+  models.set(m.id,{id:m.id,name:typeof m.name==='string'?m.name:m.id,chat:parameters.includes('tools')&&parameters.includes('tool_choice'),input:perMillion(m.pricing?.prompt),output:perMillion(m.pricing?.completion)});
+ }
+ return [autoModel,...[...models.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id))];
+}
+let catalogCache,catalogPending;
+export async function listModels(){
+ if(catalogCache&&Date.now()-catalogCache.time<15*60*1000)return catalogCache.models;
+ if(!catalogPending)catalogPending=(async()=>{
+  try{
+   const response=await fetch('https://openrouter.ai/api/v1/models',{signal:AbortSignal.timeout(10000)});
+   if(!response.ok)throw Error('Catalog request failed');
+   const {data}=await response.json();
+   if(!Array.isArray(data)||!data.length)throw Error('Invalid model catalog');
+   const models=normalizeModels(data);
+   catalogCache={time:Date.now(),models};
+   return models;
+  }catch{throw Object.assign(Error('Unable to load the OpenRouter model catalog. Try again.'),{status:502});}
+  finally{catalogPending=null;}
+ })();
+ return catalogPending;
+}
 export const defaultModel='anthropic/claude-sonnet-4.6';
 export function config(player){return {key:player.encrypted_key?decrypt(player.encrypted_key):process.env.OPENROUTER_API_KEY,chat:player.chat_model||process.env.CHAT_MODEL||defaultModel,processing:player.processing_model||process.env.PROCESSING_MODEL||defaultModel};}
 async function request(key,body){if(!key)throw Error('Add an OpenRouter API key in Settings.');const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json','X-Title':'BetterGaming'},body:JSON.stringify(body),signal:AbortSignal.timeout(180000)});if(!r.ok)throw Error('OpenRouter request failed ('+r.status+'). Check the key and model.');return r;}

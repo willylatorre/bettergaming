@@ -26,7 +26,7 @@ Create a Docker Compose application from this repository, configure the environm
 
 ## Models and tools
 
-Provide an OpenRouter key in Settings (encrypted at rest with APP_SECRET) or set OPENROUTER_API_KEY on the server. Chat and processing models default to `anthropic/claude-sonnet-4.6` and can be changed independently. Use models supporting tool calling for chat.
+Provide an OpenRouter key in Settings (encrypted at rest with APP_SECRET) or set OPENROUTER_API_KEY on the server. Chat and processing models default to `anthropic/claude-sonnet-4.6` and can be changed independently. Choose a model from the searchable Settings dropdowns, populated from the public OpenRouter Models API (cached for 15 minutes). Chat choices advertise tool calling and tool choice; processing supports text models. Both dropdowns include `openrouter/auto`, which selects a model dynamically at that model’s price. Catalog token prices are estimates, not a spending cap. Existing saved selections are preserved.
 
 The OpenRouter model calls an actual in-process MCP client connected to the same SDK tool catalog exposed at `/mcp`. Remote clients use Better Auth OAuth, with discovery, explicitly enabled DCR, PKCE and authorization scope `knowledge:read`. The public-facing MCP catalog exposes only game documents, not user history or admin operations.
 
