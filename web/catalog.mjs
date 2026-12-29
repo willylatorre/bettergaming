@@ -22,6 +22,18 @@ export function documentGroups(docs){
  }
  return [...groups].sort(([a],[b])=>a.localeCompare(b)).map(([key,documents])=>({key,label:key?documentLabel(key):'Overview',documents:documents.sort((a,b)=>a.path.localeCompare(b.path))}));
 }
+export function filterDocumentGroups(groups,query){
+ const tokens=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ if(!tokens.length)return groups;
+ return groups.map(group=>{
+  const category=(group.key+' '+group.label).toLowerCase();
+  const documents=group.documents.filter(doc=>{
+   const haystack=category+' '+doc.path.toLowerCase()+' '+documentLabel(doc.path).toLowerCase();
+   return tokens.every(token=>haystack.includes(token));
+  });
+  return {...group,documents};
+ }).filter(group=>group.documents.length);
+}
 export function initialDocument(docs,hash=''){
  let requested;
  try{requested=new URLSearchParams(hash.replace(/^#/, '')).get('doc')}catch{}

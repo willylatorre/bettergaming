@@ -79,7 +79,7 @@ Researched 2026-12-29 from FF Resonance Wiki Chapter 3 walkthrough, boss weaknes
 
 ## Chapter 3 party, gear and Vision notes
 
-- Visions available: Tronn, Leah, Terra, Warrior of Light, Cloud, Firion, Tidus, Squall, plus Sanctums. Early picks in the starter chapter-3 doc remain reasonable: Rain as defensive anchor (Warrior of Light/Squall), Lasswell for damage/breaking (Cloud or Firion), Fina for support/healing (Leah or Tronn/Y'shtola-style options), Lid for damage (Terra/Tronn). Nichol benefits from levels and can carry Onion Knight (from chapter 2) or a healing/Wind/Water option; Dark Fina is a Saboteur and can use Tronn/Terra.
+- Visions available: Tronn, Leah, Terra, Warrior of Light, Cloud, Firion, Tidus, Squall, plus Sanctums. Early picks in the chapter 3 notes in `builds/party.md` remain reasonable: Rain as defensive anchor (Warrior of Light/Squall), Lasswell for damage/breaking (Cloud or Firion), Fina for support/healing (Leah or Tronn/Y'shtola-style options), Lid for damage (Terra/Tronn). Nichol benefits from levels and can carry Onion Knight (from chapter 2) or a healing/Wind/Water option; Dark Fina is a Saboteur and can use Tronn/Terra.
 - Key resistances: Insulated Gloves (Lightning), Tsukiyo no Tachi (Wind), Calm Armlet (Berserk), Aegis Robe/Mirage Robe.
 - Shop/chest notes: Amore shops sell Water Scrolls and Calm Armlets (2,000 gil); stock up before Water Shrine. Buy magical armor/robes as needed; several chapter-3 weapons are lightly better than free gear.
 - Side quests: The Tide from the Sky (Magicite Shard, 1,500 gil); Medicinal Mission (Magicite Shard, 1,500 gil).

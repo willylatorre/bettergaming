@@ -26,7 +26,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.equal((await query("SELECT markdown FROM documents WHERE game_id='final-fantasy-resonance' AND path='index.md'")).rows[0].markdown,'Preserved existing guide');
   const seedExport=await communityExport('final-fantasy-resonance');
   assert.equal(seedExport.documents.find(d=>d.path==='index.md').license,null);
-  assert.equal(seedExport.documents.find(d=>d.path==='builds/chapter-03.md').license,'CC-BY-SA-4.0');
+  assert.equal(seedExport.documents.find(d=>d.path==='builds/party.md').license,'CC-BY-SA-4.0');
   const input={id:'example',title:'Example',description:'Fixture',genre:'RPG',logo:''};
   const local=await createGame(alice,{...input,scope:'local'});
   const community=await createGame(alice,{...input,scope:'community'});
