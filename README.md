@@ -1,0 +1,46 @@
+# BetterGaming
+
+A personal, self-hosted gaming companion with an agent-accessible, curated Markdown knowledge base.
+
+## Quick start
+
+Copy `.env.example` to `.env` and set a strong admin password, a random APP_SECRET (at least 32 characters), and a database password. Set DATABASE_URL to the corresponding PostgreSQL credentials (URL-encode special characters). Set APP_ORIGIN to your exact public origin; for local development use http://localhost:3000. Start with:
+
+```sh
+docker compose up -d --build
+```
+
+For local development without Docker, provision PostgreSQL, export the variables from your own .env, then:
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+The server handles the built React app and API on port 3000. To iterate on the frontend, use `npx vite` in another terminal. Better Auth automatically migrates its schema and bootstraps the configured administrator on first launch. Public sign-up is disabled; password changes are not yet exposed in the UI.
+
+## Coolify
+
+Create a Docker Compose application from this repository, configure the environment variables in the example file, and point the app service (port 3000) at your domain (e.g. https://gaming.adrianlatorre.com). Configure DNS to your Coolify host and use HTTPS. The PostgreSQL service is internal with a persistent volume. Back up the database; approved Markdown revisions, chats and private memory are stored there. Change the bootstrap credentials before first deployment. The configured bootstrap password does not reset an existing password. Do not commit any secrets.
+
+## Models and tools
+
+Provide an OpenRouter key in Settings (encrypted at rest with APP_SECRET) or set OPENROUTER_API_KEY on the server. Chat and processing models default to `anthropic/claude-sonnet-4.6` and can be changed independently. Use models supporting tool calling for chat.
+
+The OpenRouter model calls an actual in-process MCP client connected to the same SDK tool catalog exposed at `/mcp`. Remote clients use Better Auth OAuth, with discovery, explicitly enabled DCR, PKCE and authorization scope `knowledge:read`. The public-facing MCP catalog exposes only game documents, not user history or admin operations.
+
+## Knowledge
+
+Seed Markdown documents are under `knowledge/games/<game>/`. They are imported once on startup; approved proposals are versioned in PostgreSQL, not silently overwritten on redeploy. The first game is Final Fantasy Resonance, with a deliberately limited starter corpus and source links. Add more through the private Knowledge Studio, choose a target document or use automatic selection, submit authorized transcripts or notes, and approve the proposed changes. No automatic downloading from YouTube. For authorized audio uploads, configure TRANSCRIPTION_URL (an OpenAI-compatible audio transcription endpoint) and TRANSCRIPTION_API_KEY.
+
+The assistant maintains per-player, per-game Markdown memory asynchronously, only saving meaningful facts and question topics. Player memory can be edited manually. Raw chat history is separate.
+
+## Current implementation
+
+React/Vite, Node HTTP server, PostgreSQL, Better Auth + MCP plugin, official MCP SDK, OpenRouter streaming and bounded JSON UI catalog. The catalog is inspired by json-render and deliberately supports only cards, progression paths and checklists; a direct json-render integration is a follow-up. Initial search is keyword-ranked rather than vector search. Ingestion processes one document per approved job; no unattended wiki scraping or multi-user signup yet.
+
+```sh
+npm test
+npm run build
+```
