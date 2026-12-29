@@ -110,3 +110,35 @@
 .markdown-editor{font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;min-height:420px;tab-size:2}
 .document-editor .actions{flex-wrap:wrap}
 @media(max-width:760px){.markdown-editor{min-height:300px}}
+
+/* Lexical Markdown editor */
+.editor-field{display:grid;gap:7px}
+.editor-field-label{font-size:13px;font-weight:600;color:#c5cad1}
+.markdown-editor-shell{border:1px solid #343945;border-radius:10px;background:#111419;overflow:hidden}
+.markdown-editor-toolbar{display:flex;align-items:center;gap:2px;flex-wrap:wrap;padding:7px 8px;border-bottom:1px solid #2c323c;background:#171b21}
+.markdown-editor-tool{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:30px;height:30px;padding:0 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:#b9c0ca;font-size:11px}
+.markdown-editor-tool:hover{border-color:#3b4450;background:#222831;color:var(--lime)}
+.markdown-editor-tool:focus-visible{outline:2px solid var(--lime);outline-offset:1px}
+.markdown-editor-tool-separator{width:1px;height:20px;background:#343b46;margin:0 4px}
+.markdown-editor-tool-text{font-size:10px}
+.markdown-editor-surface{position:relative;min-height:420px}
+.markdown-editor-content{min-height:420px;padding:16px 18px;outline:none;font-size:14px;line-height:1.7;color:#e4e8ee;overflow-wrap:anywhere}
+.markdown-editor-content h1,.markdown-editor-content h2,.markdown-editor-content h3,.markdown-editor-content h4{margin:1.1em 0 .5em;line-height:1.25;letter-spacing:-.025em;color:#f1f2eb}
+.markdown-editor-content h1:first-child,.markdown-editor-content h2:first-child,.markdown-editor-content h3:first-child{margin-top:0}
+.markdown-editor-content h2{font-size:22px;padding-bottom:5px;border-bottom:1px solid #313730}
+.markdown-editor-content p{margin:0 0 .9em}
+.markdown-editor-content ul,.markdown-editor-content ol{margin:.4em 0 .9em;padding-left:1.5em}
+.markdown-editor-content blockquote{margin:.8em 0;padding:4px 0 4px 14px;border-left:3px solid var(--lime);color:#a7aca5}
+.markdown-editor-content pre,.markdown-editor-content .md-code-block{margin:.8em 0;padding:12px;border:1px solid #2c323c;border-radius:7px;background:#0d1013;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow:auto;color:#d2edb5}
+.markdown-editor-content a{color:var(--lime);text-decoration:underline;text-underline-offset:2px}
+.markdown-editor-content code{font-size:.88em;color:#d2edb5}
+.markdown-editor-placeholder{position:absolute;top:16px;left:18px;color:#6f7784;font-size:14px;pointer-events:none;user-select:none}
+.markdown-editor-shell .md-bold{font-weight:700}
+.markdown-editor-shell .md-italic{font-style:italic}
+.markdown-editor-shell .md-underline{text-decoration:underline}
+.markdown-editor-shell .md-strikethrough{text-decoration:line-through}
+.markdown-editor-shell .md-inline-code{padding:1px 4px;border-radius:4px;background:#1e242c;color:#d2edb5;font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+.markdown-editor-shell .md-highlight{background:#3a4526;color:#e7f4cf}
+.markdown-editor-shell .md-nested-listitem{list-style:none}
+@media(max-width:760px){.markdown-editor-surface,.markdown-editor-content{min-height:300px}.markdown-editor-content{padding:13px}.markdown-editor-placeholder{top:13px;left:13px}}
+.markdown-editor-loading{display:grid;place-items:center;min-height:420px;border:1px solid #343945;border-radius:10px;background:#111419;color:var(--muted);font-size:13px}
