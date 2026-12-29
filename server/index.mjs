@@ -6,7 +6,7 @@ import { resolve,extname,sep } from 'node:path';
 import { z } from 'zod';
 import { query,init,memory,enqueue,ensurePlayerGame } from './store.mjs';
 import { encrypt } from './security.mjs';
-import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler } from './auth.mjs';
+import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled } from './auth.mjs';
 import { config,chat,defaultModel,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
@@ -30,6 +30,7 @@ const server=createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://imgs.search.brave.com https://www.jp.square-enix.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
  const path=new URL(req.url,'http://localhost').pathname,method=req.method;
  try{
+ if(path==='/api/public/auth-config'&&method==='GET')return json(res,200,{googleEnabled});
  if(path==='/health'){return json(res,200,{ok:true});}
  if(path==='/mcp')return mcpNodeHandler(req,res);
  if(path.startsWith('/api/auth/')||path.startsWith('/.well-known/')){
@@ -51,7 +52,7 @@ const server=createServer(async(req,res)=>{
   return json(res,200,{game,documents:(await query('SELECT path,markdown,revision,updated_at FROM documents WHERE game_id=$1 ORDER BY path',[id])).rows,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
  }
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});
- if(path==='/api/me'&&method==='GET')return json(res,200,{email:p.email,admin:p.admin,hasKey:!!(p.encrypted_key||process.env.OPENROUTER_API_KEY),chatModel:p.chat_model||process.env.CHAT_MODEL||defaultModel,processingModel:p.processing_model||process.env.PROCESSING_MODEL||defaultModel});
+ if(path==='/api/me'&&method==='GET')return json(res,200,{email:p.email,username:p.username,admin:p.admin,googleEnabled,hasKey:!!(p.encrypted_key||process.env.OPENROUTER_API_KEY),chatModel:p.chat_model||process.env.CHAT_MODEL||defaultModel,processingModel:p.processing_model||process.env.PROCESSING_MODEL||defaultModel});
  if(path==='/api/models'&&method==='GET')return json(res,200,await listModels());
  if(path==='/api/settings'&&method==='POST'){
   const i=z.object({key:z.string().max(300).optional(),chatModel:safeModel,processingModel:safeModel}).parse(await body(req));await query('UPDATE players SET encrypted_key=COALESCE($1,encrypted_key),chat_model=$2,processing_model=$3 WHERE id=$4',[i.key?encrypt(i.key):null,i.chatModel,i.processingModel,p.id]);return json(res,200,{ok:true});
