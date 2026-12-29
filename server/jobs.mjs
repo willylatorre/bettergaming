@@ -6,6 +6,7 @@ import { documentPathSchema } from './knowledge.mjs';
 import { z } from 'zod';
 import {fetchSource} from './source-fetch.mjs';
 import {evaluateProposal} from './review.mjs';
+import {jobLimits} from './job-limits.mjs';
 const proposal=z.object({path:documentPathSchema,markdown:z.string().min(1).max(24000),summary:z.string().max(1000)});
 const memoryResult=z.object({memory:z.string().max(12000),progress:z.string().max(1000)});
 function json(text){return JSON.parse(text.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}
@@ -44,10 +45,14 @@ async function run(job){
 }
 let running=false;
 export async function workerTick(){if(running)return;running=true;let job;try{
- job=(await query("UPDATE jobs SET status='running',updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")).rows[0];if(!job)return;
+ await query("UPDATE jobs SET status='failed',error='Processing interrupted; retry if needed.',updated_at=now() WHERE status='running' AND updated_at<now()-interval '30 minutes'");
+ job=(await query("UPDATE jobs SET status='running',attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")).rows[0];if(!job)return;
+ if(job.attempts>jobLimits(job.kind).attempts)throw Error('Maximum processing attempts reached.');
  const result=await run(job);
  if(job.kind==='ingestion'){
   await transaction(async sql=>{
+   const lease=(await sql('SELECT status,attempts FROM jobs WHERE id=$1 FOR UPDATE',[job.id])).rows[0];
+   if(lease?.status!=='running'||lease.attempts!==job.attempts)return;
    const game=(await sql('SELECT scope,publication,owner_id FROM games WHERE id=$1 FOR UPDATE',[job.game_id])).rows[0];
    if(!game||game.publication==='rejected')throw Error('Game unavailable.');
    if(game.scope==='local'){
@@ -56,6 +61,6 @@ export async function workerTick(){if(running)return;running=true;let job;try{
    }
    await sql('UPDATE jobs SET status=$1,result=$2,updated_at=now() WHERE id=$3',[game.scope==='local'?'done':'review',JSON.stringify(result),job.id]);
   });
- }else await query("UPDATE jobs SET status='done',result=$1,updated_at=now() WHERE id=$2",[JSON.stringify(result),job.id]);
- }catch(error){if(job)await query("UPDATE jobs SET status='failed',error=$1,updated_at=now() WHERE id=$2",[String(error.message).slice(0,500),job.id]);else console.error('Worker error:',error.message);}finally{running=false;}}
+ }else await query("UPDATE jobs SET status='done',result=$1,updated_at=now() WHERE id=$2 AND status='running' AND attempts=$3",[JSON.stringify(result),job.id,job.attempts]);
+ }catch(error){if(job)await query("UPDATE jobs SET status='failed',error=$1,updated_at=now() WHERE id=$2 AND status='running' AND attempts=$3",[String(error.message).slice(0,500),job.id,job.attempts]);else console.error('Worker error:',error.message);}finally{running=false;}}
 export const approveJob=(id,player)=>reviewContribution(id,player,'approve');

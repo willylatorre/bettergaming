@@ -107,3 +107,7 @@ CREATE TABLE IF NOT EXISTS knowledge_hub_removals (
  removed_by uuid REFERENCES players(id), removed_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(game_id,url)
 );
+
+-- Model-backed jobs have bounded admissions and retry attempts.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS jobs_player_kind_created_idx ON jobs(player_id,kind,created_at);

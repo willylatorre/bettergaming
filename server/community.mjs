@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {db,query} from './store.mjs';
 import {normalizeSource} from './live.mjs';
+import {retryIngestionJob} from './job-limits.mjs';
 
 export const visibleGames="(g.scope='community' AND g.publication='published' OR g.owner_id=$1 AND g.publication IN ('published','pending'))";
 export const publicGames="g.scope='community' AND g.publication='published'";
@@ -82,8 +83,7 @@ export async function reviewContribution(id,reviewer,action){
   const job=(await sql("SELECT j.*,g.scope,g.publication FROM jobs j JOIN games g ON g.id=j.game_id WHERE j.id=$1 AND g.scope='community' AND j.kind IN ('ingestion','game','source','hub') FOR UPDATE OF j",[id])).rows[0];
   if(!job)throw failure('Contribution not found',404);
   if(action==='retry'){
-   if(job.kind!=='ingestion'||!['failed','review'].includes(job.status))throw failure('Contribution cannot be retried.');
-   await sql("UPDATE jobs SET status='queued',error=NULL,result=NULL,updated_at=now() WHERE id=$1",[id]);return;
+   await retryIngestionJob(sql,job);return;
   }
   if(job.status!=='review')throw failure('Contribution is not awaiting review.');
   if(action==='approve'){

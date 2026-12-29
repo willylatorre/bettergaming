@@ -4,7 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 test('PostgreSQL migration and community approval isolation', {skip:!process.env.TEST_DATABASE_URL}, async()=>{
  process.env.DATABASE_URL=process.env.TEST_DATABASE_URL;
- const {db,query,init}=await import('../server/store.mjs');
+ const {db,query,init,enqueue}=await import('../server/store.mjs');
+ const {retryIngestionJob,jobLimits}=await import('../server/job-limits.mjs');
  const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
  const {communityExport}=await import('../server/community-export.mjs');
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
@@ -104,6 +105,16 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   const reinstate=await submitLink(alice,'final-fantasy-resonance',seedHub,'hub');
   await reviewContribution(reinstate.id,admin,'approve');
   assert.equal((await query("SELECT id FROM knowledge_hubs WHERE game_id='final-fantasy-resonance' AND url=$1",[seedHub.url])).rowCount,1);
+  const oldLimit=process.env.JOB_DAILY_INGESTION;process.env.JOB_DAILY_INGESTION='1';
+  try{
+   const admissions=await Promise.allSettled([enqueue(bob,community.id,'ingestion',{path:'guide.md'}),enqueue(bob,community.id,'ingestion',{path:'guide.md'})]);
+   assert.equal(admissions.filter(r=>r.status==='fulfilled').length,1);
+   assert.equal(admissions.find(r=>r.status==='rejected').reason.status,429);
+   const id=admissions.find(r=>r.status==='fulfilled').value;
+   await query("UPDATE jobs SET status='failed',attempts=$2 WHERE id=$1",[id,jobLimits('ingestion').attempts]);
+   await assert.rejects(transaction(async sql=>retryIngestionJob(sql,(await sql('SELECT * FROM jobs WHERE id=$1 FOR UPDATE',[id])).rows[0])),e=>e.status===429);
+  }finally{if(oldLimit===undefined)delete process.env.JOB_DAILY_INGESTION;else process.env.JOB_DAILY_INGESTION=oldLimit;}
+  
   
   assert.ok(!publicIds.includes(local.id));assert.ok(publicIds.includes('final-fantasy-resonance'));
  }finally{await db.end();}

@@ -13,7 +13,8 @@ import { workerTick } from './jobs.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
 import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
-import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution} from './community.mjs';
+import {retryIngestionJob} from './job-limits.mjs';
+import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,transaction} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
@@ -107,8 +108,9 @@ const server=createServer(async(req,res)=>{
      const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY created_at LIMIT 10',[game])).rows,history,mem:await memory(p.id,game),emit,signal:abort.signal});
      if(abort.signal.aborted)throw Error('Client disconnected.');
      const messageId=(await query("INSERT INTO messages(player_id,game_id,role,content,ui,live_sources) VALUES($1,$2,'assistant',$3,$4,$5) RETURNING id",[p.id,game,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[])])).rows[0].id;
-     await enqueue(p.id,game,'memory',{question:i.message,answer:answer.content});
-     await enqueue(p.id,game,'gap',{question:i.message,answer:answer.content,evidence:answer.evidence,liveSources:answer.liveSources?.map(({url,title})=>({url,title}))});
+     for(const [kind,payload] of [['memory',{question:i.message,answer:answer.content}],['gap',{question:i.message,answer:answer.content,evidence:answer.evidence,liveSources:answer.liveSources?.map(({url,title})=>({url,title}))}]]){
+      try{await enqueue(p.id,game,kind,payload);}catch(error){console.warn('Background '+kind+' job not queued:',error.status===429?'queue limit':'queue error');}
+     }
      // Provider sources only; never submit player messages or model-written URLs to shared reviews.
      let ingestionQueued=false;
      for(const source of (answer.liveSources||[]).filter(s=>s.origin!=='saved'))try{
@@ -129,7 +131,7 @@ const server=createServer(async(req,res)=>{
  const ownGap=path.match(/^\/api\/studio\/gaps\/([a-f0-9-]{36})$/);
  if(ownGap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,ownGap[1],p.id]);return json(res,200,{ok:true});}
  const retry=path.match(/^\/api\/studio\/jobs\/([a-f0-9-]{36})\/retry$/);
- if(retry&&method==='POST'){await query("UPDATE jobs SET status='queued',error=NULL,result=NULL,updated_at=now() WHERE id=$1 AND player_id=$2 AND kind='ingestion' AND status='failed'",[retry[1],p.id]);return json(res,200,{ok:true});}
+ if(retry&&method==='POST'){await transaction(async sql=>{const job=(await sql("SELECT * FROM jobs WHERE id=$1 AND player_id=$2 AND kind='ingestion' AND status='failed' FOR UPDATE",[retry[1],p.id])).rows[0];if(!job)throw Object.assign(Error('Failed job not found'),{status:404});await retryIngestionJob(sql,job);});return json(res,200,{ok:true});}
   if(path==='/api/studio/transcribe'&&method==='POST'){
    if(!process.env.TRANSCRIPTION_URL)return json(res,503,{error:'Configure TRANSCRIPTION_URL and TRANSCRIPTION_API_KEY on the server to enable audio transcription.'});
    if(!req.headers['content-type']?.startsWith('multipart/form-data;'))return json(res,400,{error:'Audio upload must use multipart/form-data.'});
