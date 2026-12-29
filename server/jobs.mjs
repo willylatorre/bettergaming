@@ -13,6 +13,18 @@ const proposal=z.object({path:documentPathSchema,markdown:z.string().min(1).max(
 function json(text){return JSON.parse(text.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}
 async function run(job){
  const player=(await query('SELECT * FROM players WHERE id=$1',[job.player_id])).rows[0], c=config(player);
+ if(job.kind==='proposal'){
+  const proposal=(await query('SELECT * FROM knowledge_proposals WHERE id=$1',[job.payload.proposalId])).rows[0];
+  if(!proposal||proposal.status!=='pending')return {skipped:true};
+  const current=(await query('SELECT markdown FROM documents WHERE game_id=$1 AND path=$2',[proposal.game_id,proposal.path])).rows[0];
+  const subject=proposal.kind==='edit'?proposal.body_markdown:proposal.note_text||'';
+  const summary=proposal.summary||(proposal.kind==='report'?proposal.report_reason||'Report':'Note on '+proposal.path);
+  let evaluation;
+  try{evaluation=await evaluateProposal(c,{source:proposal.source_url||'',sourceText:'',before:proposal.kind==='edit'?current?.markdown||'':'',markdown:subject||'',summary});}
+  catch(error){evaluation={recommendation:'unavailable',reason:'Automated review unavailable; check evidence manually.'};}
+  await query("UPDATE knowledge_proposals SET ai_assessment=$1,updated_at=now() WHERE id=$2 AND status='pending'",[JSON.stringify(evaluation),proposal.id]);
+  return {evaluation};
+ }
  await requireEntitlement(player);
  if(job.kind==='memory'){
   const old=await memory(job.player_id,job.game_id);

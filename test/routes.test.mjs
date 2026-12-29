@@ -17,6 +17,7 @@ test('private workspace and OAuth routes are distinct', () => {
 });
 test('an unknown public path is not a private workspace', () => {
   assert.equal(routeForPath('/games'), 'games');
+  assert.equal(routeForPath('/submissions'), 'submissions');
   assert.equal(routeForPath('/games/final-fantasy-resonance'), 'game-detail');
   assert.equal(routeForPath('/games/a/b'), 'not-found');
   assert.equal(routeForPath('/invalid'), 'not-found');
