@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createKnowledgeServer } from './knowledge.mjs';
-import { decrypt } from './security.mjs';
 import { searchLive,normalizeSource } from './live.mjs';
+import { deploymentMode } from './entitlements.mjs';
 import { uiPrompt,splitAnswer } from './ui.mjs';
 const autoModel={id:'openrouter/auto',name:'OpenRouter Auto',chat:true,input:null,output:null};
 const perMillion=value=>{if(value==null||String(value).trim()==='')return null;const n=Number(value);return Number.isFinite(n)&&n>=0&&Number.isFinite(n*1e6)?Number((n*1e6).toPrecision(12)):null;};
@@ -39,9 +39,16 @@ export async function listModels(){
  return catalogPending;
 }
 export const defaultModel='deepseek/deepseek-v4.1-flash-1214';
-export function config(player){return {key:player.encrypted_key?decrypt(player.encrypted_key):process.env.OPENROUTER_API_KEY,chat:player.chat_model||process.env.CHAT_MODEL||defaultModel,processing:player.processing_model||process.env.PROCESSING_MODEL||defaultModel};}
+export function config(player={}){
+ const hosted=deploymentMode()==='hosted';
+ return {
+  key:process.env.OPENROUTER_API_KEY,
+  chat:hosted?process.env.CHAT_MODEL||defaultModel:player.chat_model||process.env.CHAT_MODEL||defaultModel,
+  processing:hosted?process.env.PROCESSING_MODEL||defaultModel:player.processing_model||process.env.PROCESSING_MODEL||defaultModel
+ };
+}
 function routerFor(key){
- if(!key)throw Error('Add an OpenRouter API key in Settings.');
+ if(!key)throw Error('The server OpenRouter API key is not configured.');
  return new OpenRouter({apiKey:key,appTitle:'BetterGaming',timeoutMs:180000,retryConfig:{strategy:'none'}});
 }
 function safeRouterError(error){

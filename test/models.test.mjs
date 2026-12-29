@@ -21,9 +21,25 @@ test('automatic routing remains selectable when omitted from catalog',()=>{
  assert.equal(typeof model.normalizeModels,'function');
  assert.deepEqual(model.normalizeModels([]).map(r=>r.id),['openrouter/auto']);
 });
-test('Flash 1214 is the default for new settings while saved choices take precedence',()=>{
- const previousChat=process.env.CHAT_MODEL,previousProcessing=process.env.PROCESSING_MODEL;
- delete process.env.CHAT_MODEL;delete process.env.PROCESSING_MODEL;
+test('one server OpenRouter key is used in both deployment modes',()=>{
+ const previousKey=process.env.OPENROUTER_API_KEY,previousMode=process.env.DEPLOYMENT_MODE;
+ try{
+  process.env.OPENROUTER_API_KEY='server-key';
+  for(const mode of ['self-hosted','hosted']){
+   process.env.DEPLOYMENT_MODE=mode;
+   assert.equal(model.config({key:'player-supplied'}).key,'server-key');
+  }
+  delete process.env.OPENROUTER_API_KEY;
+  process.env.DEPLOYMENT_MODE='hosted';
+  assert.equal(model.config({key:'player-supplied'}).key,undefined);
+ }finally{
+  if(previousKey===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=previousKey;
+  if(previousMode===undefined)delete process.env.DEPLOYMENT_MODE;else process.env.DEPLOYMENT_MODE=previousMode;
+ }
+});
+test('Flash 1214 is the default and saved model choices apply only in self-hosted mode',()=>{
+ const previousChat=process.env.CHAT_MODEL,previousProcessing=process.env.PROCESSING_MODEL,previousMode=process.env.DEPLOYMENT_MODE;
+ delete process.env.CHAT_MODEL;delete process.env.PROCESSING_MODEL;process.env.DEPLOYMENT_MODE='self-hosted';
  try{
   const defaultConfig=model.config({});
   assert.equal(defaultConfig.chat,'deepseek/deepseek-v4.1-flash-1214');
@@ -34,9 +50,13 @@ test('Flash 1214 is the default for new settings while saved choices take preced
   assert.equal(model.config({}).processing,'deepseek/deepseek-v3.2');
   assert.equal(model.config({chat_model:'vendor/chat',processing_model:'vendor/processing'}).chat,'vendor/chat');
   assert.equal(model.config({chat_model:'vendor/chat',processing_model:'vendor/processing'}).processing,'vendor/processing');
+  process.env.DEPLOYMENT_MODE='hosted';
+  assert.equal(model.config({chat_model:'vendor/chat',processing_model:'vendor/processing'}).chat,'openrouter/auto');
+  assert.equal(model.config({chat_model:'vendor/chat',processing_model:'vendor/processing'}).processing,'deepseek/deepseek-v3.2');
  }finally{
   if(previousChat===undefined)delete process.env.CHAT_MODEL;else process.env.CHAT_MODEL=previousChat;
   if(previousProcessing===undefined)delete process.env.PROCESSING_MODEL;else process.env.PROCESSING_MODEL=previousProcessing;
+  if(previousMode===undefined)delete process.env.DEPLOYMENT_MODE;else process.env.DEPLOYMENT_MODE=previousMode;
  }
 });
 test('SDK camelCase model metadata supports tool-enabled Responses models',()=>{
