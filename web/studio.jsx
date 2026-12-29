@@ -778,15 +778,20 @@ export function Studio({ games, active, notify, onGames, me }) {
                   {fetchSource && (
                     <small>Fetched article text is used if available. YouTube and inaccessible pages need your notes or a transcript.</small>
                   )}
-                  <label>Authorized transcript, notes or document text
-                    <textarea
-                      rows={9}
-                      value={text}
-                      onChange={event => setText(event.target.value)}
-                      required={!fetchSource}
-                      placeholder="Paste text here, or upload a text, PDF or Word document below."
-                    />
-                  </label>
+                  <div className="editor-field">
+                    <span className="editor-field-label">Authorized transcript, notes or document text</span>
+                    <React.Suspense fallback={<div className="markdown-editor-loading compact">Loading editor…</div>}>
+                      <MarkdownEditor
+                        key={game}
+                        className="compact"
+                        value={text}
+                        onChange={setText}
+                        ariaLabel="Authorized transcript, notes or document text"
+                        placeholder="Paste transcript, notes or document text here, or upload a file below."
+                      />
+                    </React.Suspense>
+                    <small>Markdown formatting and Markdown shortcuts are supported.</small>
+                  </div>
                   <label className="file-input">Upload text, PDF, Word (.docx) or audio
                     <input
                       type="file"

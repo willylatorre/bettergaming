@@ -142,3 +142,4 @@
 .markdown-editor-shell .md-nested-listitem{list-style:none}
 @media(max-width:760px){.markdown-editor-surface,.markdown-editor-content{min-height:300px}.markdown-editor-content{padding:13px}.markdown-editor-placeholder{top:13px;left:13px}}
 .markdown-editor-loading{display:grid;place-items:center;min-height:420px;border:1px solid #343945;border-radius:10px;background:#111419;color:var(--muted);font-size:13px}
+.markdown-editor-shell.compact .markdown-editor-surface,.markdown-editor-shell.compact .markdown-editor-content,.markdown-editor-loading.compact{min-height:260px}
