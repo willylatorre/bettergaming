@@ -137,3 +137,25 @@ BEGIN
  RETURN NEW;
 END;
 $$;
+
+-- Hosted access state is independent from admin roles. A null message_limit
+-- means unlimited; the current hosted trial has the same access as paid users.
+CREATE TABLE IF NOT EXISTS entitlements (
+ player_id uuid PRIMARY KEY REFERENCES players(id),
+ plan text NOT NULL DEFAULT 'trial' CHECK(plan IN ('trial','paid','complimentary')),
+ status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','expired','revoked')),
+ message_limit integer CHECK(message_limit IS NULL OR message_limit >= 0),
+ messages_used integer NOT NULL DEFAULT 0 CHECK(messages_used >= 0),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS chat_usage (
+ id uuid PRIMARY KEY,
+ player_id uuid NOT NULL REFERENCES players(id),
+ game_id text NOT NULL REFERENCES games(id),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_usage_player_created_idx ON chat_usage(player_id,created_at);
+INSERT INTO entitlements(player_id,plan)
+ SELECT id,CASE WHEN admin THEN 'complimentary' ELSE 'trial' END FROM players
+ ON CONFLICT(player_id) DO NOTHING;
