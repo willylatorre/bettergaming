@@ -77,6 +77,30 @@ export async function mergeDocument(sql,job,result,actor=job.player_id,license=n
  await sql("UPDATE document_revisions SET kind='ingestion',actor_id=$4,contributor_id=$5,job_id=$6,summary=$7,provenance=$8 WHERE game_id=$1 AND path=$2 AND revision=$3",
  [job.game_id,result.path,result.baseRevision+1,actor??null,job.player_id??null,job.id??null,result.summary||'',JSON.stringify(result.provenance||{})]);
 }
+export async function submitDirectEdit(player,gameId,input){
+ return transaction(async sql=>{
+  const game=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[gameId])).rows[0];
+  if(!visibleTo(game,player))throw failure('Game not found',404);
+  const current=(await sql('SELECT markdown,revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[gameId,input.path])).rows[0];
+  if(!current)throw failure('Document not found',404);
+  if(current.revision!==input.baseRevision)throw failure('Document changed; reload before editing.',409);
+  if(current.markdown===input.markdown)throw failure('No changes to propose.',400);
+  const review=needsReview(game);
+  if(review&&input.licenseGranted!==true)throw failure('Confirm the CC BY-SA grant for your original community contribution.',400);
+  const id=randomUUID(),summary=String(input.summary||'').trim().slice(0,1000)||'Edit '+input.path;
+  const result={path:input.path,markdown:input.markdown,summary,before:current.markdown,baseRevision:current.revision,provenance:{url:input.source||'',method:'direct-edit'}};
+  const payload={path:input.path,source:input.source||'',licenseGranted:review&&input.licenseGranted===true,directEdit:true};
+  if(review){
+   await sql("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','review',$4,$5)",[id,player,gameId,JSON.stringify(payload),JSON.stringify(result)]);
+   return {id,status:'review'};
+  }
+  const job={id,player_id:player,game_id:gameId};
+  await sql("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','running',$4,$5)",[id,player,gameId,JSON.stringify(payload),JSON.stringify(result)]);
+  await mergeDocument(sql,job,result);
+  await sql("UPDATE jobs SET status='done',updated_at=now() WHERE id=$1",[id]);
+  return {id,status:'published',revision:current.revision+1};
+ });
+}
 export async function reviewContribution(id,reviewer,action,{licenseVerified=false}={}){
  return transaction(async sql=>{
   if(!(await sql('SELECT 1 FROM players WHERE id=$1 AND admin=true',[reviewer])).rowCount)throw failure('Admin only',403);

@@ -7,7 +7,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  const {db,query,init,enqueue}=await import('../server/store.mjs');
  const {retryIngestionJob,jobLimits}=await import('../server/job-limits.mjs');
  const {reserveTranscription,releaseTranscription}=await import('../server/transcription-limits.mjs');
- const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
+ const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,mergeDocument,transaction,publicGames}=await import('../server/community.mjs');
  const {communityExport}=await import('../server/community-export.mjs');
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
  const {createKnowledgeServer}=await import('../server/knowledge.mjs');
@@ -84,6 +84,16 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.equal((await communityExport(community.id)).documents[0].markdown,'New guide');
   assert.equal((await communityExport(community.id)).documents[0].license,null);
   assert.deepEqual((await listRevisions(community.id,'guide.md',adminUser)).revisions.map(r=>r.revision),[3,2,1]);
+  const direct=await submitDirectEdit(alice,community.id,{path:'guide.md',markdown:'Directly edited guide',summary:'Fix wording',source:'',baseRevision:3,licenseGranted:true});
+  assert.equal(direct.status,'review');
+  const directJob=(await query('SELECT * FROM jobs WHERE id=$1',[direct.id])).rows[0];
+  assert.equal(directJob.payload.directEdit,true);assert.equal(directJob.result.markdown,'Directly edited guide');assert.equal(directJob.result.before,'New guide');
+  await assert.rejects(submitDirectEdit(alice,community.id,{path:'guide.md',markdown:'Stale',baseRevision:1,licenseGranted:true}),/Document changed/);
+  await assert.rejects(submitDirectEdit(alice,community.id,{path:'guide.md',markdown:'No license',baseRevision:3,licenseGranted:false}),/CC BY-SA/);
+  await reviewContribution(direct.id,admin,'approve',{licenseVerified:true});
+  assert.equal((await communityExport(community.id)).documents.find(d=>d.path==='guide.md').markdown,'Directly edited guide');
+  const localDirect=await submitDirectEdit(alice,local.id,{path:'guide.md',markdown:'Local direct edit',baseRevision:1});
+  assert.equal(localDirect.status,'published');assert.equal(localDirect.revision,2);
   const localJob=randomUUID();
   await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload) VALUES($1,$2,$3,'ingestion','running','{}')",[localJob,alice,local.id]);
   await transaction(sql=>mergeDocument(sql,{id:localJob,player_id:alice,game_id:local.id},proposal));

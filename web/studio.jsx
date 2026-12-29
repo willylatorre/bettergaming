@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronRight, ExternalLink, FileText, Globe, Lock, Plus, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronRight, ExternalLink, FileText, Globe, Lock, Plus, Save, Search, Send } from 'lucide-react';
 import { GameLogo, KnowledgeReader, TextDiff } from './community.jsx';
 import { RevisionHistory } from './revision-history.jsx';
 import { SearchSelect } from './search-select.jsx';
@@ -192,6 +192,128 @@ function StudioGameForm({ games, notify, onCreated, onClose }) {
   );
 }
 
+function DocumentEditor({ doc, game, pending, notify, onCancel, onSubmitted }) {
+  const [draft, setDraft] = useState(doc.markdown || '');
+  const [summary, setSummary] = useState('');
+  const [source, setSource] = useState('');
+  const [authorized, setAuthorized] = useState(false);
+  const [licenseGranted, setLicenseGranted] = useState(false);
+  const [step, setStep] = useState('edit');
+  const [busy, setBusy] = useState(false);
+  const isCommunity = game.scope === 'community';
+  const isLocal = game.scope === 'local';
+  const changed = draft !== (doc.markdown || '');
+  const canSend = !busy && changed && authorized && (!isCommunity || licenseGranted);
+
+  function preview(event) {
+    event.preventDefault();
+    if (changed) setStep('diff');
+  }
+
+  async function send() {
+    setBusy(true);
+    try {
+      const result = await api('/api/studio/edit', {
+        game: game.id,
+        path: doc.path,
+        markdown: draft,
+        summary,
+        source,
+        baseRevision: doc.revision,
+        authorized,
+        licenseGranted,
+      });
+      notify(result.status === 'review' ? 'Edit submitted for review' : 'Document updated');
+      onSubmitted();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="panel stack document-editor">
+      <div className="editor-heading">
+        <button type="button" className="back-link editor-back" onClick={onCancel}>
+          <ArrowLeft size={15} /> Current knowledge
+        </button>
+        <h3>Editing {documentLabel(doc.path)}</h3>
+        <p className="muted editor-path">
+          {doc.path} · current revision v{doc.revision}{pending ? ' · Pending review' : ''}
+        </p>
+      </div>
+
+      {step === 'edit' ? (
+        <form className="stack" onSubmit={preview}>
+          <p className="muted">
+            Edit this document&apos;s Markdown directly. Save to preview a line-by-line diff before sending it {isCommunity ? 'for community review' : 'and publishing it immediately'}.
+          </p>
+          <label>Document Markdown
+            <textarea
+              className="markdown-editor"
+              rows={22}
+              value={draft}
+              onChange={event => setDraft(event.target.value)}
+              required
+            />
+          </label>
+          <div className="studio-form-row">
+            <label>Change summary (optional)
+              <input
+                value={summary}
+                onChange={event => setSummary(event.target.value)}
+                maxLength={1000}
+                placeholder={'Edit ' + doc.path}
+              />
+            </label>
+            <label>Source URL (optional)
+              <input
+                type="url"
+                value={source}
+                onChange={event => setSource(event.target.value)}
+                placeholder="https://…"
+              />
+            </label>
+          </div>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+            <button className="primary" disabled={busy || !changed}>
+              <Save size={16} /> Save &amp; preview diff
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="stack">
+          <div>
+            <h4>Proposed diff</h4>
+            <p className="muted">Review the changes to {doc.path} before sending.</p>
+          </div>
+          <TextDiff before={doc.markdown || ''} after={draft} />
+          <label className="check">
+            <input type="checkbox" checked={authorized} onChange={event => setAuthorized(event.target.checked)} required />
+            <span>I have permission to contribute this edit.</span>
+          </label>
+          {isCommunity && (
+            <label className="check">
+              <input type="checkbox" checked={licenseGranted} onChange={event => setLicenseGranted(event.target.checked)} required />
+              <span>I offer the original contribution rights I control under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</span>
+            </label>
+          )}
+          <div className="actions">
+            <button type="button" className="secondary" disabled={busy} onClick={() => setStep('edit')}>
+              <ArrowLeft size={15} /> Back to edit
+            </button>
+            <button type="button" className="primary" disabled={!canSend} onClick={send}>
+              {busy ? 'Working…' : isLocal ? 'Save changes' : <>Send for review <Send size={15} /></>}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Studio({ games, active, notify, onGames, me }) {
   const [game, setGame] = useState(active || games[0]?.id || '');
   const [tab, setTab] = useState('current');
@@ -211,6 +333,7 @@ export function Studio({ games, active, notify, onGames, me }) {
   const [busy, setBusy] = useState(false);
   const [newGame, setNewGame] = useState(false);
   const [linkType, setLinkType] = useState('hubs');
+  const [editing, setEditing] = useState(null);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
 
@@ -254,7 +377,13 @@ export function Studio({ games, active, notify, onGames, me }) {
   function chooseGame(next) {
     setGame(next);
     setSelected(null);
+    setEditing(null);
     setPath('auto');
+  }
+
+  function startEdit(docPath) {
+    const doc = docs.find(item => item.path === docPath);
+    if (doc) setEditing(doc);
   }
 
   async function submitSource(event) {
@@ -405,6 +534,13 @@ export function Studio({ games, active, notify, onGames, me }) {
   );
   const gameGaps = gaps.filter(gap => gap.game_id === game);
   const gameJobs = jobs.filter(job => job.game_id === game);
+  const pendingPaths = useMemo(
+    () => new Set(gameJobs
+      .filter(job => job.kind === 'ingestion' && job.status === 'review')
+      .map(job => job.result?.path || job.path)
+      .filter(Boolean)),
+    [gameJobs]
+  );
   const canViewHistory = isLocal || (me?.admin && currentGame?.publication === 'published');
   const sourceReady = fetchSource ? !!source.trim() : text.trim().length >= 20;
   const canSubmitSource = !busy && authorized && sourceReady && (!isCommunity || licenseGranted);
@@ -471,7 +607,7 @@ export function Studio({ games, active, notify, onGames, me }) {
               role="tab"
               aria-selected={tab === 'current'}
               className={tab === 'current' ? 'active' : ''}
-              onClick={() => setTab('current')}
+              onClick={() => { setTab('current'); setEditing(null); }}
             >
               Current knowledge
             </button>
@@ -480,13 +616,27 @@ export function Studio({ games, active, notify, onGames, me }) {
               role="tab"
               aria-selected={tab === 'contribute'}
               className={tab === 'contribute' ? 'active' : ''}
-              onClick={() => setTab('contribute')}
+              onClick={() => { setTab('contribute'); setEditing(null); }}
             >
               <Plus size={15} /> Contribute
             </button>
           </div>
 
-          {tab === 'current' && (
+          {tab === 'current' && (editing ? (
+            <DocumentEditor
+              key={game + '/' + editing.path + '/' + editing.revision}
+              doc={editing}
+              game={currentGame}
+              pending={pendingPaths.has(editing.path)}
+              notify={notify}
+              onCancel={() => setEditing(null)}
+              onSubmitted={async () => {
+                setEditing(null);
+                setTab('current');
+                await load();
+              }}
+            />
+          ) : (
             <div className="studio-current">
               <KnowledgeReader
                 key={game}
@@ -494,11 +644,8 @@ export function Studio({ games, active, notify, onGames, me }) {
                 showExport={isCommunity && currentGame.publication === 'published'}
                 emptyTitle="No knowledge documents yet"
                 emptyText="Use Contribute to add the first guide, upload a document or add a link."
-                onContribute={docPath => {
-                  setPath(docPath);
-                  setMode('text');
-                  setTab('contribute');
-                }}
+                pendingPaths={pendingPaths}
+                onContribute={docPath => startEdit(docPath)}
                 renderDocumentFooter={canViewHistory ? doc => (
                   <RevisionHistory
                     key={game + '/' + doc.path}
@@ -569,13 +716,13 @@ export function Studio({ games, active, notify, onGames, me }) {
                 </div>
               )}
             </div>
-          )}
+          ))}
 
           {tab === 'contribute' && (
             <div className="studio-contribute panel stack">
               <div>
                 <h3>Contribute to {currentGame.title}</h3>
-                <p className="muted">Contribute to a specific document or to general knowledge. Local games publish automatically; community contributions go to review.</p>
+                <p className="muted">General contribution with no specific document selected. Choose a document or general knowledge, or edit a specific document directly from Current knowledge.</p>
               </div>
               <div className="mode-tabs" role="tablist" aria-label="Contribution type">
                 <button

@@ -22,6 +22,7 @@
     "@ui-sdk/react": "0.1.0-beta.26",
     "ai": "6.0.355",
     "better-auth": "^1.7.21",
+    "diff": "^10.0.1",
     "lucide-react": "0.544.0",
     "mammoth": "^1.13.1",
     "pg": "8.16.3",
