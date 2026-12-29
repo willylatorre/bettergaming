@@ -2,6 +2,8 @@ import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Gamepad2,MessagesSquare,Database,Settings,LogOut,Send,Plus,BookOpen,PanelLeftClose,Sparkles,CheckCircle2,ChevronRight,ArrowRight,FileText,ShieldCheck,Menu,LoaderCircle,ExternalLink} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+const GameUI=React.lazy(()=>import('./game-ui.jsx').then(module=>({default:module.Generative})));
+function Generative({ui}){return ui?<React.Suspense fallback={null}><GameUI ui={ui}/></React.Suspense>:null;}
 import {useChat} from '@ai-sdk/react';
 import {DefaultChatTransport} from 'ai';
 import './style.css';
@@ -10,7 +12,6 @@ const initials=s=>s?.split(' ').slice(0,2).map(t=>t[0]).join('')||'BG';
 function Brand(){return <div className="brand"><span className="brand-mark"><Gamepad2 size={23}/></span><strong>better<span>gaming</span><small> /</small></strong></div>}
 function Login({onLogin}){const[email,setEmail]=useState(''),[password,setPassword]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false);async function submit(e){e.preventDefault();setBusy(true);setErr('');try{const data=await api('/api/auth/sign-in/email',{email,password,oauth_query:location.search.slice(1)||undefined});if(data.url&&data.redirect){location.href=data.url;return;}if(location.pathname==='/sign-in'&&location.search){location.href='/api/auth/oauth2/authorize'+location.search;return;}await onLogin();}catch(e){setErr(e.message)}finally{setBusy(false)}}return <div className="auth-page"><div className="auth-box"><Brand/><div className="auth-intro"><span className="eyebrow"><ShieldCheck size={14}/> PRIVATE WORKSPACE</span><h1>Play smarter.</h1><p>Your personal gaming companion, tuned to every game you play.</p></div><form onSubmit={submit}><label>Email<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" required/></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>{err&&<div className="error">{err}</div>}<button className="primary" disabled={busy}>{busy?'Signing in…':'Sign in'} <ArrowRight size={17}/></button></form></div></div>}
 function Consent(){const[err,setErr]=useState('');async function answer(accept){try{const result=await api('/api/auth/oauth2/consent',{accept,oauth_query:location.search.slice(1)});const url=result.url||result.redirectURI||result.redirect_uri;if(url)location.href=url;else setErr('Authorization completed. Return to your client.');}catch(e){setErr(e.message)}}return <div className="auth-page"><div className="auth-box"><Brand/><h1>Connect an AI client</h1><p>Allow this client to read game knowledge through MCP? Your chat history, player memory and admin access are not shared.</p><div className="scope"><BookOpen size={18}/> Read-only game knowledge</div><p className="muted">Requested client: {new URLSearchParams(location.search).get("client_id")||"Unknown"}</p>{err&&<div className="error">{err}</div>}<button className="primary" onClick={()=>answer(true)}>Allow access</button><button className="secondary" onClick={()=>answer(false)}>Deny</button></div></div>}
-function Generative({ui}){return (ui||[]).map((x,i)=><div className="generated" key={i}><h4>{x.title}</h4>{x.type==='card'&&x.items.map((item,j)=><div className="card-row" key={j}><span>{item.label}</span><strong>{item.value}</strong></div>)}{x.type==='progression'&&x.rows.map((r,j)=><div className="progression" key={j}><strong>{r.name}</strong><div>{r.steps.map((s,k)=><React.Fragment key={k}>{k>0&&<ArrowRight size={14}/>}<span>{s}</span></React.Fragment>)}</div></div>)}{x.type==='checklist'&&x.items.map((s,j)=><label className="check" key={j}><input type="checkbox"/><span>{s}</span></label>)}</div>)}
 function Chat({game,state,onRefresh,notify}){
  const [prompt,setPrompt]=useState(''),[tool,setTool]=useState(''),end=useRef(null),form=useRef(null);
  const [transport]=useState(()=>new DefaultChatTransport({
@@ -18,7 +19,7 @@ function Chat({game,state,onRefresh,notify}){
   prepareSendMessagesRequest:({messages})=>({body:{message:messages.at(-1).parts.filter(p=>p.type==='text').map(p=>p.text).join('')}})
  }));
  const {messages,sendMessage,status,error,clearError}=useChat({
-  id:game.id,transport,messages:(state.messages||[]).map((m,i)=>({id:String(m.id??i),role:m.role,parts:[{type:'text',text:m.content},...(m.ui?.length?[{type:'data-ui',data:m.ui}]:[])]})),
+  id:game.id,transport,messages:(state.messages||[]).map((m,i)=>({id:String(m.id??i),role:m.role,parts:[{type:'text',text:m.content},...(m.ui?[{type:'data-ui',data:m.ui}]:[])]})),
   onData:part=>{if(part.type==='data-status')setTool(part.data.tool.replaceAll('_',' '))},
   onFinish:()=>{setTool('');void onRefresh();},onError:()=>setTool('')
  });

@@ -1,5 +1,5 @@
 import { createUIMessageStream } from 'ai';
-import { uiSchema } from './ui.mjs';
+import { normalizeUi } from './ui.mjs';
 
 // AI SDK transports draft text, tool activity and validated final UI as distinct
 // message parts. Only the final answer is persisted by the caller.
@@ -14,12 +14,12 @@ export function createChatStream(run){
     if(event.type==='tool')writer.write({type:'data-status',data:{tool:event.name},transient:true});
    };
    const answer=await run(emit);
-   const ui=uiSchema.safeParse(answer.ui);
+   const ui=normalizeUi(answer.ui);
    writer.write({type:'data-draft',id:'draft',data:{text:''}});
    writer.write({type:'text-start',id:'answer'});
    writer.write({type:'text-delta',id:'answer',delta:answer.content});
    writer.write({type:'text-end',id:'answer'});
-   writer.write({type:'data-ui',id:'ui',data:ui.success?ui.data:[]});
+   writer.write({type:'data-ui',id:'ui',data:ui});
    if(answer.usage)writer.write({type:'data-usage',id:'usage',data:answer.usage});
    writer.write({type:'data-status',data:{tool:''},transient:true});
    writer.write({type:'finish',finishReason:'stop'});

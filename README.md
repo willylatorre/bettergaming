@@ -38,7 +38,7 @@ The assistant maintains per-player, per-game Markdown memory asynchronously, onl
 
 ## Current implementation
 
-React/Vite, Node HTTP server, PostgreSQL, Better Auth + MCP plugin, official MCP SDK, OpenRouter Client and Agent SDKs, AI SDK UI streaming and bounded JSON UI catalog. The catalog is inspired by json-render and deliberately supports only cards, progression paths and checklists; a direct json-render integration with UI SDK components is a follow-up. Initial search is keyword-ranked rather than vector search. Ingestion processes one document per approved job; no unattended wiki scraping or multi-user signup yet.
+React/Vite, Node HTTP server, PostgreSQL, Better Auth + MCP plugin, official MCP SDK, OpenRouter Client and Agent SDKs, AI SDK UI streaming, JSON Render, and UI SDK. The shared catalog exposes FactCard, PartyBuild, EquipmentComparison, ProgressionPath, BossStrategy, and QuestChecklist under a bounded Stack. Model specs are validated as literal-only shallow trees before storage and rendering; arbitrary actions, state bindings, and unknown components are rejected. Legacy card arrays are converted without a database migration. UI SDK powers the interactive checklist and boss accordion. UI specs are delivered as validated AI SDK data parts after the answer, with checklist checkmarks local to the current view. Initial search is keyword-ranked rather than vector search. Ingestion processes one document per approved job; no unattended wiki scraping or multi-user signup yet.
 
 ```sh
 npm test

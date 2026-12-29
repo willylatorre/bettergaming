@@ -15,6 +15,6 @@ test('AI SDK stream delivers authoritative text and validated generative UI sepa
  assert.ok(chunks.some(c=>c.type==='data-draft'&&c.data.text===''));
  assert.ok(chunks.some(c=>c.type==='data-status'&&c.transient&&c.data.tool==='search_knowledge'));
  assert.equal(chunks.filter(c=>c.type==='text-delta').map(c=>c.delta).join(''),'Final answer.');
- assert.deepEqual(chunks.find(c=>c.type==='data-ui').data,[{type:'checklist',title:'Progress',items:['Find item']}]);
+ assert.deepEqual(chunks.find(c=>c.type==='data-ui').data.elements['block-1'],{type:'QuestChecklist',props:{title:'Progress',items:['Find item']},children:[]});
  assert.ok(chunks.some(c=>c.type==='finish'));
 });
