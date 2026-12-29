@@ -14,7 +14,10 @@ export async function init(){
    await query("UPDATE games SET logo=$1 WHERE id=$2 AND logo=''",['https://www.jp.square-enix.com/tgs26/assets/img/FFRS-02_Z1e5noS.webp',dir.name]);
    for(const [url,title] of [['https://ffresonance.wiki/','FF Resonance Wiki'],['https://mgn.gg/ffresonance/','MGN guides'],['https://srpgguides.com/final-fantasy-resonance/','SRPG Guides']])await query('INSERT INTO knowledge_hubs(id,game_id,url,title) SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM knowledge_hub_removals WHERE game_id=$2 AND url=$3) ON CONFLICT DO NOTHING',[randomUUID(),dir.name,url,title]);
   }
-  for(const file of await readdir(gameRoot,{recursive:true,withFileTypes:true})){if(!file.isFile()||!file.name.endsWith('.md'))continue; const pathname=file.parentPath+'/'+file.name; const relative=relativePath(fileURLToPath(gameRoot),pathname); const markdown=await readFile(pathname,'utf8');await query('INSERT INTO documents(game_id,path,markdown) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[dir.name,relative,markdown]);}
+  for(const file of await readdir(gameRoot,{recursive:true,withFileTypes:true})){if(!file.isFile()||!file.name.endsWith('.md'))continue; const pathname=file.parentPath+'/'+file.name; const relative=relativePath(fileURLToPath(gameRoot),pathname); const markdown=await readFile(pathname,'utf8');await query("INSERT INTO documents(game_id,path,markdown,license) VALUES($1,$2,$3,'CC-BY-SA-4.0') ON CONFLICT DO NOTHING",[dir.name,relative,markdown]);
+  // Only the unchanged original seed is covered by the repository guide license.
+  await query("UPDATE documents SET license='CC-BY-SA-4.0' WHERE game_id=$1 AND path=$2 AND markdown=$3 AND revision=1 AND license IS NULL",[dir.name,relative,markdown]);
+  await query("UPDATE document_revisions SET license='CC-BY-SA-4.0' WHERE game_id=$1 AND path=$2 AND markdown=$3 AND revision=1 AND license IS NULL",[dir.name,relative,markdown]);}
  }
 }
 export async function ensurePlayerGame(player,game){await query('INSERT INTO player_games(player_id,game_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[player,game]);}

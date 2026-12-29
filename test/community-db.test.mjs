@@ -23,6 +23,9 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.equal((await getVisibleGame('legacy-local',admin)).scope,'local');
   assert.equal(await getVisibleGame('legacy-local',bob),undefined);
   assert.equal((await query("SELECT markdown FROM documents WHERE game_id='final-fantasy-resonance' AND path='index.md'")).rows[0].markdown,'Preserved existing guide');
+  const seedExport=await communityExport('final-fantasy-resonance');
+  assert.equal(seedExport.documents.find(d=>d.path==='index.md').license,null);
+  assert.equal(seedExport.documents.find(d=>d.path==='builds/chapter-03.md').license,'CC-BY-SA-4.0');
   const input={id:'example',title:'Example',description:'Fixture',genre:'RPG',logo:''};
   const local=await createGame(alice,{...input,scope:'local'});
   const community=await createGame(alice,{...input,scope:'community'});
@@ -61,6 +64,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','review','{}',$4)",[review,alice,community.id,JSON.stringify(proposal)]);
   assert.equal((await query('SELECT * FROM documents WHERE game_id=$1',[community.id])).rowCount,0);
   assert.equal((await communityExport(community.id)).documents.length,0);
+  await assert.rejects(reviewContribution(review,admin,'approve',{licenseVerified:true}),/not granted/);
   await reviewContribution(review,admin,'approve');
   const snapshot=await communityExport(community.id);assert.equal(snapshot.documents[0].markdown,'New guide');assert.equal(snapshot.sources[0].url,'https://example.com/guide');assert.equal(snapshot.knowledgeHubs[0].url,'https://example.com/hub');assert.doesNotMatch(JSON.stringify(snapshot),new RegExp(alice));
   assert.equal((await query('SELECT markdown FROM documents WHERE game_id=$1',[community.id])).rows[0].markdown,'New guide');
@@ -72,11 +76,13 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   assert.equal((await readRevision('final-fantasy-resonance','index.md',1,adminUser)).markdown,'Preserved existing guide');
   await assert.rejects(listRevisions(community.id,'guide.md',aliceUser),/Game not found/);
   const review2=randomUUID(),proposal2={...proposal,markdown:'Changed guide',baseRevision:1};
-  await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','review','{}',$4)",[review2,alice,community.id,JSON.stringify(proposal2)]);
-  await reviewContribution(review2,admin,'approve');
+  await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','review',$4,$5)",[review2,alice,community.id,JSON.stringify({licenseGranted:true}),JSON.stringify(proposal2)]);
+  await reviewContribution(review2,admin,'approve',{licenseVerified:true});
+  assert.equal((await communityExport(community.id)).documents[0].license,'CC-BY-SA-4.0');
   await assert.rejects(restoreRevision(community.id,'guide.md',adminUser,{revision:1,expectedRevision:1,reason:'Stale restore'}),/Document changed/);
   assert.deepEqual(await restoreRevision(community.id,'guide.md',adminUser,{revision:1,expectedRevision:2,reason:'Correct the guide'}),{revision:3,restoredFrom:1});
   assert.equal((await communityExport(community.id)).documents[0].markdown,'New guide');
+  assert.equal((await communityExport(community.id)).documents[0].license,null);
   assert.deepEqual((await listRevisions(community.id,'guide.md',adminUser)).revisions.map(r=>r.revision),[3,2,1]);
   const localJob=randomUUID();
   await query("INSERT INTO jobs(id,player_id,game_id,kind,status,payload) VALUES($1,$2,$3,'ingestion','running','{}')",[localJob,alice,local.id]);

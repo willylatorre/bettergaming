@@ -1,8 +1,10 @@
 # BetterGaming
 
-BetterGaming.dev combines community-maintained gaming knowledge and MCP with a personal AI companion. The hosted companion is intended to be paid, with limited trial access and a native mobile app on the [roadmap](https://github.com/willylatorre/bettergaming/issues/11). Explicit open-source licensing and knowledge exports are tracked in [#1](https://github.com/willylatorre/bettergaming/issues/1).
+BetterGaming.dev combines community-maintained gaming knowledge and MCP with a personal AI companion. The hosted companion is intended to be paid, with limited trial access and a native mobile app on the [roadmap](https://github.com/willylatorre/bettergaming/issues/11). The code uses MIT and original community guide prose uses CC BY-SA 4.0; third-party assets are excluded. Rights review and knowledge exports are tracked in [#1](https://github.com/willylatorre/bettergaming/issues/1).
 
 [MCP connection guide](docs/mcp.md) · [Community export format](docs/community-export.md) · [Contributing](CONTRIBUTING.md) · [Revision history](docs/revision-history.md)
+
+[Licensing and third-party rights](NOTICE.md).
 
 ## Quick start
 

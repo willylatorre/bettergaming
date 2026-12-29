@@ -17,9 +17,11 @@ The database query selects only published community games. Private libraries,
 pending contributions, review notes, chats, user identifiers, and logos are
 intentionally excluded. Documents can contain source attribution and caveats;
 a bookmark is not independent verification. Review source permissions before
-redistributing. The export's license is currently null: no redistribution
-license has been chosen. Public access does not confer a license to reuse or
-redistribute third-party content.
+redistributing. The bundle-level license remains null because content can have mixed
+rights. Individual documents may declare CC-BY-SA-4.0 for original guide
+prose; unmarked documents have no blanket assertion. The policy and source
+links are included in the snapshot. Public access does not confer a license
+to reuse or redistribute third-party content.
 
 For live agent retrieval, use the read-only MCP service at `/mcp` via OAuth
 (see README). The JSON snapshot is independent of the hosted chat application.

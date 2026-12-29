@@ -20,7 +20,7 @@ memory, settings, pending proposals, or old revision content is exposed.
 | --- | --- | --- |
 | list_games | none | Published community games |
 | search_knowledge | game, query | Relevant Markdown excerpts with paths and revisions |
-| read_document | game, path | Exact Markdown, revision, update time |
+| read_document | game, path | Exact Markdown, revision, update time, guide license (if verified) |
 | search_sources | game, query | Approved source bookmarks |
 | list_knowledge_hubs | game | Prioritized resource URLs and titles |
 

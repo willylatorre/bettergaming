@@ -18,7 +18,10 @@ you do not have permission to redistribute.
 4. Check the proposed diff. Cite the specific source, game version/region if
    known, and distinguish verified observations from recommendations and
    uncertainties. Keep spoilers clearly labeled.
-5. Community changes wait for a human administrator; private changes apply
+5. Community source submissions require the original-contribution license grant.
+   Reviewers may label the resulting revision as CC BY-SA only after verifying
+   eligibility; automated excerpts and unverified older revisions stay unmarked.
+   Community changes wait for a human administrator; private changes apply
    after processing. The model evaluator is advisory. If the baseline changed,
    regenerate the proposal against the latest version.
 
@@ -48,6 +51,7 @@ and client UI schema synchronized. Do not commit credentials, user data, or
 local environment files. Keep changes scoped and explain schema migrations,
 privacy effects, tests, and rollback considerations.
 
-The project has not yet selected its code and knowledge redistribution
-licenses. Public availability is not a grant of redistribution rights; see
+Code contributions are offered under MIT; original community guide contributions
+are offered under CC BY-SA 4.0 for rights you hold. Third-party materials and
+private data are excluded. See the [license policy](NOTICE.md) and
 [issue #1](https://github.com/willylatorre/bettergaming/issues/1).
