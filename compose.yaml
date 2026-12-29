@@ -11,8 +11,10 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       TRANSCRIPTION_URL: ${TRANSCRIPTION_URL:-}
       TRANSCRIPTION_API_KEY: ${TRANSCRIPTION_API_KEY:-}
-      CHAT_MODEL: ${CHAT_MODEL:-anthropic/claude-sonnet-4.6}
-      PROCESSING_MODEL: ${PROCESSING_MODEL:-anthropic/claude-sonnet-4.6}
+      CHAT_MODEL: ${CHAT_MODEL:-deepseek/deepseek-v4.1-flash-1214}
+      PROCESSING_MODEL: ${PROCESSING_MODEL:-deepseek/deepseek-v4.1-flash-1214}
+      AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-5}
+      AGENT_MAX_COST_USD: ${AGENT_MAX_COST_USD:-0.10}
     expose: ["3000"]
     depends_on:
       db:

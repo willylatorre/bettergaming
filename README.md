@@ -26,9 +26,9 @@ Create a Docker Compose application from this repository, configure the environm
 
 ## Models and tools
 
-Provide an OpenRouter key in Settings (encrypted at rest with APP_SECRET) or set OPENROUTER_API_KEY on the server. Chat and processing models default to `anthropic/claude-sonnet-4.6` and can be changed independently. Choose a model from the searchable Settings dropdowns, populated from the public OpenRouter Models API (cached for 15 minutes). Chat choices advertise tool calling and tool choice; processing supports text models. Both dropdowns include `openrouter/auto`, which selects a model dynamically at that model’s price. Catalog token prices are estimates, not a spending cap. Existing saved selections are preserved.
+Provide an OpenRouter key in Settings (encrypted at rest with APP_SECRET) or set OPENROUTER_API_KEY on the server. Chat and processing models default to `deepseek/deepseek-v4.1-flash-1214` and can be changed independently. Choose a model from the searchable Settings dropdowns, populated from the public OpenRouter Models API (cached for 15 minutes). Chat choices advertise tool calling, tool choice and the Responses API; processing supports text models. Both dropdowns include `openrouter/auto`, which selects a model dynamically at that model’s price. Catalog token prices are estimates, not a spending cap. Existing saved selections are preserved.
 
-The OpenRouter model calls an actual in-process MCP client connected to the same SDK tool catalog exposed at `/mcp`. Remote clients use Better Auth OAuth, with discovery, explicitly enabled DCR, PKCE and authorization scope `knowledge:read`. The public-facing MCP catalog exposes only game documents, not user history or admin operations.
+The official OpenRouter Client SDK handles model discovery and processing; the Agent SDK executes bounded chat tool loops through an actual in-process MCP client connected to the same SDK tool catalog exposed at `/mcp`. AI SDK streams text, tool activity and validated UI data as message parts to the React client. The defaults limit a run to five agent steps and a $0.10 cost stopping threshold (not a hard billing limit); configure `AGENT_MAX_STEPS` and `AGENT_MAX_COST_USD` to override. Remote clients use Better Auth OAuth, with discovery, explicitly enabled DCR, PKCE and authorization scope `knowledge:read`. The public-facing MCP catalog exposes only game documents, not user history or admin operations.
 
 ## Knowledge
 
@@ -38,7 +38,7 @@ The assistant maintains per-player, per-game Markdown memory asynchronously, onl
 
 ## Current implementation
 
-React/Vite, Node HTTP server, PostgreSQL, Better Auth + MCP plugin, official MCP SDK, OpenRouter streaming and bounded JSON UI catalog. The catalog is inspired by json-render and deliberately supports only cards, progression paths and checklists; a direct json-render integration is a follow-up. Initial search is keyword-ranked rather than vector search. Ingestion processes one document per approved job; no unattended wiki scraping or multi-user signup yet.
+React/Vite, Node HTTP server, PostgreSQL, Better Auth + MCP plugin, official MCP SDK, OpenRouter Client and Agent SDKs, AI SDK UI streaming and bounded JSON UI catalog. The catalog is inspired by json-render and deliberately supports only cards, progression paths and checklists; a direct json-render integration with UI SDK components is a follow-up. Initial search is keyword-ranked rather than vector search. Ingestion processes one document per approved job; no unattended wiki scraping or multi-user signup yet.
 
 ```sh
 npm test

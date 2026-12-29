@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { pipeUIMessageStreamToResponse } from 'ai';
+import { createChatStream } from './chat-stream.mjs';
 import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
 import { z } from 'zod';
@@ -47,7 +49,19 @@ const server=createServer(async(req,res)=>{
   if(action==='chat'&&method==='POST'){
    const i=z.object({message:z.string().trim().min(1).max(12000)}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'Add your OpenRouter API key in Settings.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
    try{await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3)",[p.id,game,i.message]);const history=(await query('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 20',[p.id,game])).rows.reverse();
-   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','X-Accel-Buffering':'no'});const emit=data=>{if(!res.destroyed)res.write('data: '+JSON.stringify(data)+'\n\n');};try{const answer=await chat({c,game,history,mem:await memory(p.id,game),emit});await query("INSERT INTO messages(player_id,game_id,role,content,ui) VALUES($1,$2,'assistant',$3,$4)",[p.id,game,answer.content,JSON.stringify(answer.ui)]);await enqueue(p.id,game,'memory',{question:i.message,answer:answer.content});emit({type:'done',...answer});}catch(error){emit({type:'error',message:error.message});}finally{res.end();}}finally{activeChats.delete(lock);}return;
+   const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
+   res.once('close',onClose);
+   try{
+    const stream=createChatStream(async emit=>{
+     const answer=await chat({c,game,history,mem:await memory(p.id,game),emit,signal:abort.signal});
+     if(abort.signal.aborted)throw Error('Client disconnected.');
+     await query("INSERT INTO messages(player_id,game_id,role,content,ui) VALUES($1,$2,'assistant',$3,$4)",[p.id,game,answer.content,JSON.stringify(answer.ui)]);
+     await enqueue(p.id,game,'memory',{question:i.message,answer:answer.content});
+     return answer;
+    });
+    await pipeUIMessageStreamToResponse({response:res,stream,headers:{'X-Accel-Buffering':'no','Cache-Control':'no-cache'},keepAliveMs:15000});
+   }finally{res.off('close',onClose);}
+   }finally{activeChats.delete(lock);}return;
   }
  }
  if(path.startsWith('/api/admin/')){if(!p.admin)return json(res,403,{error:'Admin only'});
