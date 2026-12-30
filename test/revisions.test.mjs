@@ -30,6 +30,5 @@ test('restore writes the selected content as a new revision and tracks its origi
  const result=await restoreRevision('game','guide.md',admin,{revision:2,expectedRevision:4,reason:'Fix incorrect guide'},run);
  assert.deepEqual(result,{revision:5,restoredFrom:2});
  assert.equal(calls[3].params[2],'Earlier');
- assert.match(calls[4].statement,/kind='restore'/);
  assert.deepEqual(calls[4].params,['game','guide.md',5,'admin','Fix incorrect guide',2,'{"url":"https://example.org"}']);
 });

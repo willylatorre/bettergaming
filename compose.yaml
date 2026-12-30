@@ -3,6 +3,7 @@ services:
     build: .
     restart: unless-stopped
     environment:
+      PERF_SAMPLE_RATE: ${PERF_SAMPLE_RATE:-0}
       DATABASE_URL: ${DATABASE_URL:?required}
       APP_ORIGIN: ${APP_ORIGIN:?required}
       DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-self-hosted}

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import {recordQueueDelay} from './performance.mjs';
 import { query,memory } from './store.mjs';
 import { complete,config } from './model.mjs';
 import {mergeDocument,transaction,reviewContribution} from './community.mjs';
@@ -65,7 +66,7 @@ async function run(job){
 let running=false;
 export async function workerTick(){if(running)return;running=true;let job;try{
  await query("UPDATE jobs SET status='failed',error='Processing interrupted; retry if needed.',updated_at=now() WHERE status='running' AND updated_at<now()-interval '30 minutes'");
- job=(await query("UPDATE jobs SET status='running',attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")).rows[0];if(!job)return;
+ job=(await query("UPDATE jobs SET status='running',attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")).rows[0];if(!job)return;recordQueueDelay(job);
  if(job.attempts>jobLimits(job.kind).attempts)throw Error('Maximum processing attempts reached.');
  const result=await run(job);
  if(job.kind==='ingestion'){

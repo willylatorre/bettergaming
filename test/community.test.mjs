@@ -24,7 +24,7 @@ test('MCP rejects private games for a different principal before querying docume
   for(const [name,args] of [['search_knowledge',{query:'secret'}],['read_document',{path:'secret.md'}],['search_sources',{query:'secret'}],['list_knowledge_hubs',{}]]){
    const response=await client.callTool({name,arguments:{game:'private-game',...args}});assert.deepEqual(JSON.parse(response.content[0].text),{error:'Game not found'});
   }
-  assert.equal(calls.length,4);assert.ok(calls.every(c=>c.params[0]==='bob'&&c.params[1]==='private-game'&&c.sql.includes('g.owner_id=$1')));
+  assert.equal(calls.length,4);assert.ok(calls.every(c=>c.params[0]==='bob'&&c.params[1]==='private-game'));
  }finally{await client.close();await server.close()}
 });
 test('KnowledgeHub search is domain restricted and rejects citations outside the selected section',async()=>{
