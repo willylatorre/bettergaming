@@ -1,3 +1,4 @@
+import {replaceDocumentSections} from './document-sections.mjs';
 import pg from 'pg';
 import {measureQuery} from './performance.mjs';
 import {checkJobAdmission} from './job-limits.mjs';
@@ -38,14 +39,41 @@ export async function init(){
    const existing=(await query('SELECT markdown,license FROM documents WHERE game_id=$1 AND path=$2',[dir.name,relative])).rows[0];
    if(existing?.license)continue;
    const seed=await readFile(pathname,'utf8');
-   if(!existing){await query("INSERT INTO documents(game_id,path,markdown,license) VALUES($1,$2,$3,'CC-BY-SA-4.0') ON CONFLICT(game_id,path) DO NOTHING",[dir.name,relative,seed]);continue;}
-   // Only the unchanged original seed is covered by the repository guide license.
-   if(existing.markdown!==seed)continue;
-   await query("UPDATE documents SET license='CC-BY-SA-4.0' WHERE game_id=$1 AND path=$2 AND markdown=$3 AND revision=1 AND license IS NULL",[dir.name,relative,seed]);
-   await query("UPDATE document_revisions SET license='CC-BY-SA-4.0' WHERE game_id=$1 AND path=$2 AND markdown=$3 AND revision=1 AND license IS NULL",[dir.name,relative,seed]);
+   await documentTransaction(async sql=>{
+    await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[dir.name]);
+    if(!existing){
+     const inserted=(await sql("INSERT INTO documents(game_id,path,markdown,license) VALUES($1,$2,$3,'CC-BY-SA-4.0') ON CONFLICT(game_id,path) DO NOTHING RETURNING revision",[dir.name,relative,seed])).rows[0];
+     if(inserted)await replaceDocumentSections(sql,dir.name,relative,inserted.revision,seed);
+     return;
+    }
+    // Only the unchanged original seed is covered by the repository guide license.
+    if(existing.markdown!==seed)return;
+    await sql("UPDATE documents SET license='CC-BY-SA-4.0' WHERE game_id=$1 AND path=$2 AND markdown=$3 AND revision=1 AND license IS NULL",[dir.name,relative,seed]);
+    await sql("UPDATE document_revisions SET license='CC-BY-SA-4.0' WHERE game_id=$1 AND path=$2 AND markdown=$3 AND revision=1 AND license IS NULL",[dir.name,relative,seed]);
+   });
   }
   invalidateGameKnowledge(dir.name);
  }
+ // Existing volumes are indexed before accepting requests. Never overwrite a
+ // newer edit: backfill follows the same game-then-document lock order as writes.
+ const games=(await query("SELECT DISTINCT d.game_id FROM documents d WHERE NOT EXISTS(SELECT 1 FROM document_sections s WHERE s.game_id=d.game_id AND s.path=d.path AND s.revision=d.revision AND s.section_index=0)")).rows;
+ for(const {game_id:game} of games){
+  let remaining=true;
+  while(remaining)await documentTransaction(async sql=>{
+   await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[game]);
+   const missing=(await sql("SELECT d.path,d.revision,d.markdown FROM documents d WHERE d.game_id=$1 AND NOT EXISTS(SELECT 1 FROM document_sections s WHERE s.game_id=d.game_id AND s.path=d.path AND s.revision=d.revision AND s.section_index=0) ORDER BY d.path LIMIT 20 FOR UPDATE OF d",[game])).rows;
+   remaining=missing.length===20;
+   for(const row of missing)await replaceDocumentSections(sql,game,row.path,row.revision,row.markdown);
+   if(missing.length)await sql('UPDATE games SET knowledge_revision=knowledge_revision+1 WHERE id=$1',[game]);
+  });
+  invalidateGameKnowledge(game);
+ }
+}
+async function documentTransaction(fn){
+ const client=await db.connect(),sql=client.query.bind(client);
+ try{await sql('BEGIN');await fn(sql);await sql('COMMIT');}
+ catch(error){await sql('ROLLBACK');throw error;}
+ finally{client.release();}
 }
 export async function ensurePlayerGame(player,game){await query('INSERT INTO player_games(player_id,game_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[player,game]);}
 export async function memory(player,game){
