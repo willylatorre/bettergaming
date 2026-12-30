@@ -1,3 +1,5 @@
+import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,syncCommunityGit,gitCommit} from './community-git.mjs';
+import {publicationTick,retryPublication,publicationStatus} from './community-publication.mjs';
 import {transcriptFetchOrigin} from './youtube.mjs';
 import { createServer } from 'node:http';
 import {traceRequest,markPerf} from './performance.mjs';
@@ -30,8 +32,8 @@ if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
 await init();
 await initAuth();
+if(communityGitEnabled()){const syncTimer=setInterval(()=>void syncCommunityGit(query).catch(()=>console.warn('Knowledge Git sync failed; retaining last valid snapshot')),60000);syncTimer.unref();const publishTimer=setInterval(()=>void publicationTick(),5000);publishTimer.unref();}
 const interval=setInterval(()=>{void workerTick('memory');void workerTick('knowledge');void dispatchChatOutbox();},1500);interval.unref();
-const mirrorInterval=setInterval(()=>void dispatchKnowledgeMirror(),5000);mirrorInterval.unref();
 const rateCleanup=setInterval(()=>void cleanRateLimits().catch(()=>console.warn('Rate limit cleanup failed')),15*60*1000);rateCleanup.unref();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function body(req){const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>1500000)throw Object.assign(Error('Request too large'),{status:413});chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{throw Object.assign(Error('Invalid JSON'),{status:400});}}
@@ -61,7 +63,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  }
  if(!path.startsWith('/api/'))return staticFile(req,res,path);
  if(method!=='GET' && req.headers.origin && req.headers.origin!==origin && !(process.env.NODE_ENV!=='production'&&req.headers.origin==='http://localhost:5173'))return json(res,403,{error:'Origin not allowed'});
- if(path==='/api/community/games'&&method==='GET')return json(res,200,(await query('SELECT '+gameFields+', (SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count FROM games g WHERE '+publicGames+' ORDER BY g.release_date DESC NULLS LAST,g.title')).rows);
+ if(path==='/api/community/games'&&method==='GET')return json(res,200,(await query('SELECT '+gameFields+', (SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count FROM games g WHERE '+publicGames+' ORDER BY g.release_date DESC NULLS LAST,g.title')).rows.map(g=>gitBacked(g)?{...g,document_count:gitDocuments(g.id).length}:g));
  const exportGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)\/export$/);
  if(exportGame&&method==='GET'){
   const snapshot=await communityExport(exportGame[1]);if(!snapshot)return json(res,404,{error:'Game not found'});
@@ -74,7 +76,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(!visible){const viewer=await getPlayer(req).catch(()=>null);if(viewer)visible=(await query("SELECT 1 FROM games g WHERE g.id=$1 AND g.owner_id=$2 AND g.scope='community' AND g.publication='pending'",[id,viewer.id])).rows[0];}
   if(!visible)return json(res,404,{error:'Game not found'});
   const docPath=documentPathSchema.parse(new URL(req.url,'http://localhost').searchParams.get('path'));
-  const doc=(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 AND path=$2',[id,docPath])).rows[0];
+  const doc=await documentFor(query,id,docPath,{scope:'community'});
   return doc?json(res,200,doc):json(res,404,{error:'Document not found'});
  }
  const publicGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)$/);
@@ -85,7 +87,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
    if(viewer){game=(await query('SELECT '+gameFields+" FROM games g WHERE g.id=$1 AND g.owner_id=$2 AND g.scope='community' AND g.publication='pending'",[id,viewer.id])).rows[0];if(game)preview='pending';}
   }
   if(!game)return json(res,404,{error:'Game not found'});
-  return json(res,200,{game,preview,documents:(await query('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[id])).rows,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
+  return json(res,200,{game,preview,documents:await documentsFor(query,id,game),hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
  }
  if(path==='/api/community/submissions'&&method==='GET'){
   const params=new URL(req.url,'http://localhost').searchParams,rawGame=params.get('game'),viewer=await getPlayer(req).catch(()=>null);
@@ -112,7 +114,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   const created=await createGame(p.id,i);
   if(p.admin&&i.scope==='community'&&created.status==='review'){
    const job=(await query("SELECT id FROM jobs WHERE game_id=$1 AND kind='game' AND status='review' ORDER BY created_at DESC LIMIT 1",[created.id])).rows[0];
-   if(job){await reviewContribution(job.id,p.id,'approve');created.status='published';}
+   if(job){const result=await reviewContribution(job.id,p.id,'approve');created.status=result?.status==='publishing'?'review':'published';}
   }
   return json(res,201,created);
  }
@@ -196,8 +198,8 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(action==='hubs'&&method==='POST')return json(res,202,await submitLink(p.id,game,linkSchema.parse(await body(req)),'hub'));
   if(action==='documents'&&method==='GET'){
    const docPath=new URL(req.url,'http://localhost').searchParams.get('path');
-   if(docPath!==null){const doc=(await query('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 AND path=$2',[game,documentPathSchema.parse(docPath)])).rows[0];return doc?json(res,200,doc):json(res,404,{error:'Document not found'});}
-   return json(res,200,(await query('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[game])).rows);
+   if(docPath!==null){const doc=await documentFor(query,game,documentPathSchema.parse(docPath),gameRecord);return doc?json(res,200,doc):json(res,404,{error:'Document not found'});}
+   return json(res,200,await documentsFor(query,game,gameRecord)); 
   }
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));return json(res,200,{ok:true,...(await saveLegacyMemory(p.id,game,i))});}
   if(action==='chat'&&method==='POST'){
@@ -290,18 +292,20 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   }
   const youtubeJob=path.match(/^\/api\/admin\/youtube\/extract\/([a-f0-9-]{36})$/);
   if(youtubeJob&&method==='GET')return json(res,200,youtubeJobs.read(p.id,youtubeJob[1]));
-  if(path==='/api/admin/background'&&method==='GET')return json(res,200,{
+  if(path==='/api/admin/background'&&method==='GET')return json(res,200,{knowledgeCommit:gitCommit(),
    outbox:(await query("SELECT status,count(*)::int AS count,EXTRACT(EPOCH FROM now()-min(created_at))::int AS oldest_seconds FROM chat_outbox GROUP BY status")).rows,
+   publications:(await query("SELECT status,count(*)::int AS count FROM community_publications GROUP BY status")).rows,
    jobs:(await query("SELECT kind,status,count(*)::int AS count FROM jobs WHERE kind IN ('memory','gap','ingestion','proposal') AND status IN ('queued','running','failed') GROUP BY kind,status")).rows
   });
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
   if(gap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,gap[1],p.id]);return json(res,200,{ok:true});}
-  if(path==='/api/admin/jobs'&&method==='GET'&&new URL(req.url,'http://localhost').searchParams.get('summary')==='1')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.created_at,g.title,jsonb_build_object('summary',j.result->>'summary','path',j.result->>'path','evaluation',j.result->'evaluation') AS result FROM jobs j JOIN games g ON g.id=j.game_id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
-  if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'url' AS url,j.result,j.error,j.created_at,j.reviewed_at,(j.payload->>'licenseGranted'='true') AS license_granted,g.title,g.publication,CASE WHEN j.kind='game' THEN g.logo ELSE '' END AS logo,p.email AS contributor FROM jobs j JOIN games g ON g.id=j.game_id JOIN players p ON p.id=j.player_id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
+  if(path==='/api/admin/jobs'&&method==='GET'&&new URL(req.url,'http://localhost').searchParams.get('summary')==='1')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.created_at,g.title,cp.status AS publication_status,cp.pr_number,cp.error AS publication_error,jsonb_build_object('summary',j.result->>'summary','path',j.result->>'path','evaluation',j.result->'evaluation') AS result FROM jobs j JOIN games g ON g.id=j.game_id LEFT JOIN community_publications cp ON cp.id=j.id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
+  if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'url' AS url,j.result,j.error,j.created_at,j.reviewed_at,cp.status AS publication_status,cp.pr_number,cp.error AS publication_error,(j.payload->>'licenseGranted'='true') AS license_granted,g.title,g.publication,CASE WHEN j.kind='game' THEN g.logo ELSE '' END AS logo,p.email AS contributor FROM jobs j JOIN games g ON g.id=j.game_id JOIN players p ON p.id=j.player_id LEFT JOIN community_publications cp ON cp.id=j.id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
   if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true}));
-  const mirrorRetry=path.match(/^\/api\/admin\/proposals\/([a-f0-9-]{36})\/github-retry$/);
-  if(mirrorRetry&&method==='POST')return (await retryMirror(mirrorRetry[1]))?json(res,200,{ok:true}):json(res,409,{error:'No failed GitHub synchronization to retry.'});
+  const publication=path.match(/^\/api\/admin\/publications\/([a-f0-9-]{36})$/);
+  if(publication&&method==='GET')return json(res,200,await publicationStatus(publication[1]));
+  if(publication&&method==='POST'){if(!await retryPublication(publication[1]))return json(res,409,{error:'No failed publication to retry.'});return json(res,200,{ok:true});}
   const proposalReview=path.match(/^\/api\/admin\/proposals\/([a-f0-9-]{36})\/(approve|reject)$/);
   if(proposalReview&&method==='POST'){
    const {reason}=z.object({reason:z.string().trim().max(1000).optional().default('')}).parse(await body(req));
@@ -310,7 +314,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
    return json(res,200,{ok:true,...result});
   }
   const j=path.match(/^\/api\/admin\/jobs\/([a-f0-9-]{36})\/(approve|reject|retry)$/);
-  if(j&&method==='POST'){const input=z.object({licenseVerified:z.boolean().optional()}).parse(await body(req));await reviewContribution(j[1],p.id,j[2],input);return json(res,200,{ok:true});}
+  if(j&&method==='POST'){const input=z.object({licenseVerified:z.boolean().optional()}).parse(await body(req));const result=await reviewContribution(j[1],p.id,j[2],input);return json(res,200,{ok:true,...result});}
  }
  return json(res,404,{error:'Not found'});
  }catch(e){if(res.headersSent){res.end();return;}if(e instanceof z.ZodError)return json(res,400,{error:e.issues.map(x=>x.message).join('; ')});if(e.retryAfter)res.setHeader('Retry-After',String(e.retryAfter));if(!e.status||e.status>=500)console.error('HTTP request failed:',e.code||e.name||'Error');json(res,e.status||500,{error:e.status?e.message:'Request failed. Check server logs.',...(e.code?{code:e.code}:{})});}

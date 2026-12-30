@@ -45,8 +45,9 @@ npm test
 npm run build
 ```
 
-Tests must run without PostgreSQL or live provider credentials. Keep high-value deterministic behavior and security tests; avoid tests that simply restate implementation details.
-Keep the server catalog and client UI schema synchronized. Do not commit credentials, user data, or
+For integration tests, set TEST_DATABASE_URL to the disposable test database;
+never use production. Keep the shared MCP catalog, server-side authorization,
+and client UI schema synchronized. Do not commit credentials, user data, or
 local environment files. Keep changes scoped and explain schema migrations,
 privacy effects, tests, and rollback considerations.
 
@@ -54,3 +55,7 @@ Code contributions are offered under MIT; original community guide contributions
 are offered under CC BY-SA 4.0 for rights you hold. Third-party materials and
 private data are excluded. See the [license policy](NOTICE.md) and
 [issue #1](https://github.com/willylatorre/bettergaming/issues/1).
+
+## Community knowledge vs application code
+
+Submit original game guide and manifest changes to [bettergaming-knowledge](https://github.com/willylatorre/bettergaming-knowledge), not the legacy bundled `knowledge/` directory. The application consumes an independent local Git snapshot. Community edits from in-app contribution reviews and authorized ingestion are queued for publication only after admin approval. Do not include raw transcripts, private memory, player data, credentials or unlicensed content. See [the Git architecture and cutover instructions](docs/community-git.md).

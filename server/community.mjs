@@ -1,3 +1,5 @@
+import {communityGitEnabled,gitBacked,gitDocument,documentFor} from './community-git.mjs';
+import {requestPublication,publicationStatus} from './community-publication.mjs';
 import {replaceDocumentSections} from './document-sections.mjs';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
@@ -6,7 +8,6 @@ import {normalizeSource} from './live.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
 import {invalidateGameKnowledge} from './knowledge-cache.mjs';
 import {measureQuery} from './performance.mjs';
-import {enqueueMirror,wakeMirror,mirrorConfig} from './github-mirror.mjs';
 
 export const visibleGames="(g.scope='community' AND g.publication='published' OR g.owner_id=$1 AND g.publication IN ('published','pending'))";
 export const publicGames="g.scope='community' AND g.publication='published'";
@@ -77,7 +78,8 @@ async function removeHub(sql,actor,game,hub){
 }
 export async function mergeDocument(sql,job,result,actor=job.player_id,license=null){
  // Serialize new-document inserts and competing revisions for the same game.
- await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[job.game_id]);
+ const lockedGame=(await sql('SELECT id,scope FROM games WHERE id=$1 FOR UPDATE',[job.game_id])).rows[0];
+ if(gitBacked(lockedGame))throw failure('Community Markdown must be published through Git.');
  const current=(await sql('SELECT revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[job.game_id,result.path])).rows[0];
  if((current?.revision||0)!==result.baseRevision)throw failure('Document changed; retry to regenerate against the latest revision.');
  if(current)await sql('UPDATE documents SET markdown=$3,revision=revision+1,updated_at=now(),license=$4 WHERE game_id=$1 AND path=$2',[job.game_id,result.path,result.markdown,license]);
@@ -91,14 +93,14 @@ export async function submitDirectEdit(player,gameId,input){
  return transaction(async sql=>{
   const game=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[gameId])).rows[0];
   if(!visibleTo(game,player))throw failure('Game not found',404);
-  const current=(await sql('SELECT markdown,revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[gameId,input.path])).rows[0];
+  const current=await documentFor(sql,gameId,input.path,game,{lock:true});
   if(!current)throw failure('Document not found',404);
   if(current.revision!==input.baseRevision)throw failure('Document changed; reload before editing.',409);
   if(current.markdown===input.markdown)throw failure('No changes to propose.',400);
   const review=needsReview(game);
   if(review&&input.licenseGranted!==true)throw failure('Confirm the CC BY-SA grant for your original community contribution.',400);
   const id=randomUUID(),summary=String(input.summary||'').trim().slice(0,1000)||'Edit '+input.path;
-  const result={path:input.path,markdown:input.markdown,summary,before:current.markdown,baseRevision:current.revision,provenance:{url:input.source||'',method:'direct-edit'}};
+  const result={path:input.path,markdown:input.markdown,summary,before:current.markdown,baseRevision:current.revision,gitBase:gitBacked(game),provenance:{url:input.source||'',method:'direct-edit'}};
   const payload={path:input.path,source:input.source||'',licenseGranted:review&&input.licenseGranted===true,directEdit:true};
   if(review){
    await sql("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','review',$4,$5)",[id,player,gameId,JSON.stringify(payload),JSON.stringify(result)]);
@@ -116,16 +118,25 @@ export async function reviewContribution(id,reviewer,action,{licenseVerified=fal
   if(!(await sql('SELECT 1 FROM players WHERE id=$1 AND admin=true',[reviewer])).rowCount)throw failure('Admin only',403);
   const job=(await sql("SELECT j.*,g.scope,g.publication FROM jobs j JOIN games g ON g.id=j.game_id WHERE j.id=$1 AND g.scope='community' AND j.kind IN ('ingestion','game','source','hub') FOR UPDATE OF j",[id])).rows[0];
   if(!job)throw failure('Contribution not found',404);
+  if(communityGitEnabled()&&await publicationStatus(id,sql))throw failure('Publication already approved; use the publication retry control if needed.');
   if(action==='retry'){
    await retryIngestionJob(sql,job);return;
   }
   if(job.status!=='review')throw failure('Contribution is not awaiting review.');
+
   if(action==='approve'){
    if(job.kind!=='game'&&job.publication!=='published')throw failure('Approve the game first.');
    if(job.kind==='ingestion'){
     if(licenseVerified&&job.payload.licenseGranted!==true)throw failure('The contributor has not granted a guide license.',400);
+    if(communityGitEnabled()){
+     if(!licenseVerified||job.payload.licenseGranted!==true)throw failure('Confirm the original guide license before public Git publication.',400);
+     const current=gitDocument(job.game_id,job.result.path);
+     if(!job.result.gitBase||(current?.revision||0)!==job.result.baseRevision||(current?.markdown||'')!==job.result.before)throw failure('Knowledge changed or predates Git cutover; regenerate the contribution.');
+     return requestPublication(sql,{id,kind:'job',game:job.game_id,path:job.result.path,markdown:job.result.markdown,before:current?.markdown??null,reviewer});
+    }
     await mergeDocument(sql,job,job.result,reviewer,licenseVerified?'CC-BY-SA-4.0':null);
    }
+   else if(job.kind==='game'&&communityGitEnabled())return requestPublication(sql,{id,kind:'game',game:job.game_id,path:'game.json',markdown:JSON.stringify({title:job.payload.title,genre:job.payload.genre,description:job.payload.description},null,2)+'\n',before:null,reviewer});
    else if(job.kind==='game')await sql("UPDATE games SET publication='published',owner_id=NULL WHERE id=$1 AND publication='pending'",[job.game_id]);
    else if(job.kind==='hub'&&job.payload.operation==='remove')await removeHub(sql,reviewer,job.game_id,job.payload);
    else await mergeLink(sql,job.player_id,job.game_id,job.kind,job.payload);
@@ -146,7 +157,7 @@ export async function submitProposal(player,gameId,input){
  const result=await transaction(async sql=>{
   const game=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[gameId])).rows[0];
   if(!game||game.scope!=='community'||game.publication!=='published')throw failure('Game not found',404);
-  const current=(await sql('SELECT markdown,revision,license FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[gameId,input.path])).rows[0];
+  const current=await documentFor(sql,gameId,input.path,game,{lock:true});
   if(!current)throw failure('Document not found',404);
   if(kind==='edit'){
    if(input.baseRevision!==current.revision)throw failure('Document changed; reload before editing.',409);
@@ -167,7 +178,7 @@ export async function submitProposal(player,gameId,input){
   const id=randomUUID();
   await sql("INSERT INTO knowledge_proposals(id,game_id,path,kind,base_revision,summary,body_markdown,note_text,quoted_text,report_reason,source_url,author_player_id,license_granted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
    [id,gameId,input.path,kind,current.revision,summary,kind==='edit'?input.markdown:null,kind==='edit'?null:input.note,kind==='edit'?null:(input.quotedText||''),kind==='report'?input.reason:null,input.source||'',player,kind!=='report'&&input.licenseGranted===true]);
-  if(kind==='edit')await enqueueMirror(sql,id,current.markdown,current.license);
+  if(gitBacked(game)&&kind==='edit')await sql('UPDATE knowledge_proposals SET git_base_markdown=$2 WHERE id=$1',[id,current.markdown]);
   return {id,status:'pending',duplicate:false};
  });
  if(!result.duplicate){
@@ -184,22 +195,23 @@ export async function listProposals({gameId=null,viewerId=null,includeAll=false,
  if(!includeAll)where+=" AND kp.status='pending'";
  if(gameId){values.push(gameId);where+=' AND kp.game_id=$'+values.length;}
  if(id){values.push(id);where+=' AND kp.id=$'+values.length;}
- const detail=summaryOnly?'':",kp.body_markdown,kp.note_text,kp.quoted_text,d.markdown AS current_markdown,COALESCE(dr.markdown,CASE WHEN d.revision=kp.base_revision THEN d.markdown END) AS base_markdown";
- const revisionJoin=summaryOnly?'':'LEFT JOIN document_revisions dr ON dr.game_id=kp.game_id AND dr.path=kp.path AND dr.revision=kp.base_revision';
- const mirrorFields=includeAll?`,CASE WHEN o.status='queued' AND NOT ${mirrorConfig()?'true':'false'} THEN 'disabled' ELSE o.status END AS github_status,o.repository AS github_repository,o.pr_number AS github_pr_number,o.error AS github_error`:'';
+ const git=communityGitEnabled();
+ const detail=summaryOnly?'':git?",kp.body_markdown,kp.note_text,kp.quoted_text,kp.git_base_markdown AS base_markdown":",kp.body_markdown,kp.note_text,kp.quoted_text,d.markdown AS current_markdown,COALESCE(dr.markdown,CASE WHEN d.revision=kp.base_revision THEN d.markdown END) AS base_markdown";
+ const revisionJoin=summaryOnly||git?'':'LEFT JOIN document_revisions dr ON dr.game_id=kp.game_id AND dr.path=kp.path AND dr.revision=kp.base_revision';
  const projection=`SELECT kp.id,kp.game_id,g.title AS game_title,kp.path,kp.kind,kp.base_revision,kp.summary,kp.report_reason,kp.source_url,kp.license_granted,kp.status,kp.ai_assessment,kp.merged_revision,kp.created_at,kp.updated_at,kp.reviewed_at,kp.review_reason,
-  COALESCE(p.username,'Contributor') AS author,COALESCE(reviewer.username,CASE WHEN kp.reviewed_by IS NOT NULL THEN 'Reviewer' END) AS reviewer,d.revision AS current_revision${detail}${mirrorFields},
+  COALESCE(p.username,'Contributor') AS author,COALESCE(reviewer.username,CASE WHEN kp.reviewed_by IS NOT NULL THEN 'Reviewer' END) AS reviewer,${git?'NULL::int':'d.revision'} AS current_revision${detail}${git?",cp.status AS publication_status,cp.pr_number AS pr_number,cp.error AS publication_error":''},
   (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=1) AS upvotes,
   (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=-1) AS downvotes,
   COALESCE((SELECT v.value FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.player_id=$1),0) AS my_vote
   FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id JOIN players p ON p.id=kp.author_player_id
   LEFT JOIN players reviewer ON reviewer.id=kp.reviewed_by
-  LEFT JOIN documents d ON d.game_id=kp.game_id AND d.path=kp.path
+  ${git?'LEFT JOIN community_publications cp ON cp.id=kp.id':'LEFT JOIN documents d ON d.game_id=kp.game_id AND d.path=kp.path'}
   ${revisionJoin}
-  ${includeAll?'LEFT JOIN knowledge_pr_outbox o ON o.proposal_id=kp.id':''}
   WHERE ${where}`;
  const order=summaryOnly?'CASE WHEN upvotes+downvotes=0 THEN -1 ELSE upvotes::float/(upvotes+downvotes) END DESC,upvotes+downvotes DESC,created_at DESC,id':'created_at DESC,id';
- return (await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT 200',values)).rows;
+ const rows=(await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT 200',values)).rows;
+ if(git)for(const p of rows){const doc=gitDocument(p.game_id,p.path);p.current_revision=doc?.revision??null;if(!summaryOnly)p.current_markdown=doc?.markdown??null;if(!includeAll){delete p.publication_error;}}
+ return rows;
 }
 export async function readProposal(id,viewer=null,sql=query){
  const rows=await listProposals({id,viewerId:viewer?.id,includeAll:viewer?.admin===true,sql});
@@ -224,23 +236,25 @@ export async function reviewProposal(id,reviewer,action,{reason=""}={}){
   const proposal=(await sql("SELECT kp.*,g.scope,g.publication FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id WHERE kp.id=$1 AND g.scope='community' FOR UPDATE OF kp",[id])).rows[0];
   if(!proposal)throw failure('Submission not found',404);
   if(proposal.status!=='pending')throw failure('Submission is not awaiting review.');
+  if(communityGitEnabled()&&await publicationStatus(id,sql))throw failure('Publication already approved; use the publication retry control if needed.');
   if(action==='reject'){
    await sql("UPDATE knowledge_proposals SET status='rejected',reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000)]);
-   await wakeMirror(sql,id);
    return {status:'rejected'};
   }
   if(action!=='approve')throw failure('Unsupported review action.',400);
   if(proposal.publication!=='published')throw failure('Game is not published.');
   if(proposal.kind==='edit'){
-   const current=(await sql('SELECT revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[proposal.game_id,proposal.path])).rows[0];
-   if(!current||current.revision!==proposal.base_revision){
+   const current=communityGitEnabled()?gitDocument(proposal.game_id,proposal.path):(await sql('SELECT revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[proposal.game_id,proposal.path])).rows[0];
+   if(!current||current.revision!==proposal.base_revision||communityGitEnabled()&&current.markdown!==proposal.git_base_markdown){
     await sql("UPDATE knowledge_proposals SET status='stale',reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,reviewer]);
-    await wakeMirror(sql,id);
     return {status:'stale'};
+   }
+   if(communityGitEnabled()){
+    if(!proposal.license_granted)throw failure('Confirm the original guide license.',400);
+    return requestPublication(sql,{id,kind:'proposal',game:proposal.game_id,path:proposal.path,markdown:proposal.body_markdown,before:current.markdown,reviewer});
    }
    await mergeDocument(sql,{id:null,player_id:proposal.author_player_id,game_id:proposal.game_id},{path:proposal.path,markdown:proposal.body_markdown,baseRevision:proposal.base_revision,summary:proposal.summary||'Visitor edit '+proposal.path,provenance:{url:proposal.source_url||'',method:'visitor-proposal',proposalId:id}},reviewer,'CC-BY-SA-4.0');
    await sql("UPDATE knowledge_proposals SET status='approved',merged_revision=$2,reviewed_by=$3,reviewed_at=now(),updated_at=now(),review_reason=$4 WHERE id=$1",[id,proposal.base_revision+1,reviewer,String(reason).trim().slice(0,1000)]);
-   await wakeMirror(sql,id);
    return {status:'approved',revision:proposal.base_revision+1};
   }
   await sql("UPDATE knowledge_proposals SET status='approved',reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000)]);

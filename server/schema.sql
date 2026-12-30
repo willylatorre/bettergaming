@@ -238,22 +238,6 @@ CREATE TABLE IF NOT EXISTS knowledge_proposals (
 ALTER TABLE knowledge_proposals ADD COLUMN IF NOT EXISTS review_reason text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS knowledge_proposals_game_status_idx ON knowledge_proposals(game_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS knowledge_proposals_author_created_idx ON knowledge_proposals(author_player_id,created_at DESC);
--- GitHub is an optional audit mirror, not a publication dependency.
-CREATE TABLE IF NOT EXISTS knowledge_pr_outbox (
- proposal_id uuid PRIMARY KEY REFERENCES knowledge_proposals(id) ON DELETE CASCADE,
- base_hash text NOT NULL,
- repository text,
- base_branch text,
- pr_number integer,
- head_sha text,
- merge_started boolean NOT NULL DEFAULT false,
- generation integer NOT NULL DEFAULT 0,
- status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','retry','linked','synced','closed','error','conflict')),
- attempts integer NOT NULL DEFAULT 0,
- error text,
- next_attempt_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS knowledge_pr_outbox_due_idx ON knowledge_pr_outbox(next_attempt_at) WHERE status IN ('queued','retry','linked');
 CREATE TABLE IF NOT EXISTS knowledge_proposal_votes (
  proposal_id uuid NOT NULL REFERENCES knowledge_proposals(id) ON DELETE CASCADE,
  player_id uuid NOT NULL REFERENCES players(id),
@@ -324,3 +308,23 @@ END $$;
 DROP TRIGGER IF EXISTS document_knowledge_revision ON documents;
 CREATE TRIGGER document_knowledge_revision AFTER INSERT OR UPDATE OF markdown,revision,license OR DELETE ON documents
  FOR EACH ROW EXECUTE FUNCTION bump_knowledge_revision();
+
+-- Staging only: public community Markdown lives in the knowledge Git repo.
+CREATE TABLE IF NOT EXISTS community_publications (
+ id uuid PRIMARY KEY,
+ kind text NOT NULL CHECK(kind IN ('proposal','job','game','restore')),
+ game_id text NOT NULL REFERENCES games(id),
+ path text NOT NULL,
+ base_hash text,
+ markdown text,
+ reviewer_id uuid NOT NULL REFERENCES players(id),
+ status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','retry','synced','conflict','error')),
+ pr_number integer,
+ head_sha text,
+ merge_started boolean NOT NULL DEFAULT false,
+ attempts integer NOT NULL DEFAULT 0,
+ next_attempt_at timestamptz NOT NULL DEFAULT now(),
+ error text
+);
+CREATE INDEX IF NOT EXISTS community_publications_due_idx ON community_publications(next_attempt_at) WHERE status IN ('queued','retry');
+ALTER TABLE knowledge_proposals ADD COLUMN IF NOT EXISTS git_base_markdown text;

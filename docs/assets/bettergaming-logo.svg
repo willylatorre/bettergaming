@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="180" viewBox="0 0 720 180" role="img" aria-labelledby="title">
+  <title id="title">BetterGaming — Better knowledge. Better gaming.</title>
+  <rect width="720" height="180" rx="28" fill="#141814"/>
+  <g transform="translate(44 41) rotate(-9 49 49)">
+    <rect width="98" height="98" rx="21" fill="#b8f477"/>
+    <rect x="19" y="19" width="26" height="60" rx="4" fill="#17200e"/>
+    <rect x="53" y="19" width="26" height="26" rx="4" fill="#17200e"/>
+    <rect x="53" y="53" width="26" height="26" rx="4" fill="#17200e"/>
+  </g>
+  <text x="172" y="91" font-size="53" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-weight="750" letter-spacing="-2" fill="#f0f2ed">bettergaming<tspan fill="#b8f477" font-weight="500">.dev</tspan></text>
+  <text x="175" y="126" font-size="18" font-family="system-ui,-apple-system,Segoe UI,sans-serif" fill="#aeb9a7">Better knowledge. Better gaming.</text>
+</svg>

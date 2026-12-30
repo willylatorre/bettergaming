@@ -1,3 +1,4 @@
+import {gitBacked,gitCommit,gitList,gitSearch,gitDocument} from './community-git.mjs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { query } from './store.mjs';
@@ -69,16 +70,18 @@ export function createKnowledgeServer(playerId=null,sql=query){
   values.push(offset);const offsetParam=values.length;
   return (await sql('SELECT '+gameFields+' FROM games g WHERE '+visibleGames+filter+' ORDER BY g.title,g.id LIMIT $'+limitParam+' OFFSET $'+offsetParam,values)).rows;
  });
- register('get_game_info','Get complete metadata for one game: internal ID, title, genre, description, scope, publication, release date, logo, category counts, document count, hub/source counts, and document identifiers (paths).',{game:gameIdSchema},async({game},record)=>cached(`game-info:${game}:${record.knowledge_revision??0}`,game,async()=>{
+ register('get_game_info','Get complete metadata for one game: internal ID, title, genre, description, scope, publication, release date, logo, category counts, document count, hub/source counts, and document identifiers (paths).',{game:gameIdSchema},async({game},record)=>cached(`game-info:${game}:${gitBacked(record)?gitCommit():record.knowledge_revision??0}`,game,async()=>{
   const row=(await sql('SELECT '+gameFields+',(SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count,(SELECT count(*)::int FROM knowledge_hubs h WHERE h.game_id=g.id) AS hub_count,(SELECT count(*)::int FROM knowledge_sources s WHERE s.game_id=g.id) AS source_count FROM games g WHERE g.id=$1',[game])).rows[0];
   if(!row)return {error:'Game not found'};
+  if(gitBacked(record)){const listed=gitList(game),count=listed.total;return {game:{...row,document_count:count},categories:listed.categories,documentCount:count,documentIds:listed.documents.map(d=>d.path),documents:listed.documents,nextOffset:listed.nextOffset};}
   const categories=await categoriesFor(game,record.knowledge_revision??0);
   const documents=(await sql('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path LIMIT 100',[game])).rows;
   return {game:row,categories,documentCount:row.document_count,documentIds:documents.map(d=>d.path),documents,nextOffset:documents.length<row.document_count?documents.length:null};
  }));
  register('list_documents','List document paths and categories for a game without loading Markdown. Use it to discover categories such as walkthrough or builds, page through all documents, or inspect paths before read_document.',{game:gameIdSchema,category:categorySchema.optional(),query:z.string().trim().max(200).optional(),limit:z.number().int().min(1).max(100).optional(),offset:z.number().int().min(0).max(1000000).optional()},async({game,category,query:term,limit=50,offset=0},record)=>{
   const normalized=(term||'').trim().toLowerCase();
-  return cached(`doc-index:${game}:${record.knowledge_revision??0}:${category||''}:${normalized}:${limit}:${offset}`,game,async()=>{
+  return cached(`doc-index:${game}:${gitBacked(record)?gitCommit():record.knowledge_revision??0}:${category||''}:${normalized}:${limit}:${offset}`,game,async()=>{
+   if(gitBacked(record))return gitList(game,{category,query:normalized,limit,offset});
    const categoryRows=await categoriesFor(game,record.knowledge_revision??0);
    const conditions=['game_id=$1'],params=[game];
    if(category==='overview')conditions.push("strpos(path,'/')=0");
@@ -94,10 +97,10 @@ export function createKnowledgeServer(playerId=null,sql=query){
  register('search_knowledge','Find relevant exact Markdown sections, with heading, line range, matched terms, and source URLs. Section sources are local links; document sources and revision provenance are broader attribution, not proof of each claim. If results miss, search again or browse document paths.',{game:gameIdSchema,query:z.string().min(1).max(1000)},async({game,query:term},record)=>{
   const tokens=queryTokens(term);
   if(!tokens.length)return [];
-  const key=`doc-search:${game}:${record.knowledge_revision??0}:${[...tokens].sort().join(' ')}`;
-  return cached(key,game,async()=> (await sql(documentSearchSql,[game,tokens,tsqueryFromTokens(tokens)])).rows);
+  const key=`doc-search:${game}:${gitBacked(record)?gitCommit():record.knowledge_revision??0}:${[...tokens].sort().join(' ')}`;
+  return cached(key,game,async()=>gitBacked(record)?gitSearch(game,tokens):(await sql(documentSearchSql,[game,tokens,tsqueryFromTokens(tokens)])).rows);
  });
- register('read_document','Read one exact game document, including its source URLs.',{game:gameIdSchema,path:documentPathSchema},async({game,path},record)=>cached(`doc:${game}:${record.knowledge_revision??0}:${path}`,game,async()=>(await sql('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 AND path=$2',[game,path])).rows[0]||{error:'Document not found'}));
+ register('read_document','Read one exact game document, including its source URLs.',{game:gameIdSchema,path:documentPathSchema},async({game,path},record)=>cached(`doc:${game}:${gitBacked(record)?gitCommit():record.knowledge_revision??0}:${path}`,game,async()=>(gitBacked(record)?gitDocument(game,path):(await sql('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 AND path=$2',[game,path])).rows[0])||{error:'Document not found'}));
  register('search_sources','Find previously saved source links for a game. These are trusted bookmarks, not verified factual documents.',{game:gameIdSchema,query:z.string().min(1).max(1000)},async({game,query:term})=>{
   const tokens=queryTokens(term);
   if(!tokens.length)return [];

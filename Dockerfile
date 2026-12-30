@@ -9,7 +9,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 # Admin-only YouTube transcript extraction (captions/audio) and audio compression.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv ca-certificates \
+ && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv ca-certificates git \
  && python3 -m venv /opt/yt \
  && /opt/yt/bin/pip install --no-cache-dir "yt-dlp[default]" \
  && ln -s /opt/yt/bin/yt-dlp /usr/local/bin/yt-dlp \
@@ -18,6 +18,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node server ./server
 COPY --chown=node:node knowledge ./knowledge
+RUN mkdir -p /data/knowledge && chown node:node /data/knowledge
 USER node
 EXPOSE 3000
 CMD ["node","server/index.mjs"]
