@@ -102,13 +102,13 @@ test('memory reset cutoff and scoped context preserve UI-only answers without su
  assert.equal(memoryWasReset('9007199254740993','9007199254740994'),false);
  const ui={root:'card',elements:{card:{type:'FactCard',props:{title:'Quest'},children:[]}}};
  let calls=0;
- const context=await loadChatContext('player','game',async(_sql,args)=>{
-  calls++;assert.deepEqual(args,['player','game']);
+ const context=await loadChatContext('player','game','New question',async(_sql,args)=>{
+  calls++;assert.deepEqual(args,['player','game','new OR question',24,8]);
   return {rows:[{progress:'Chapter 2',history:[{role:'user',content:'New question'},{role:'assistant',content:'',ui}],items:[{kind:'goal',content:'Recruit Rain',status:'active',edited_by:'user'},{kind:'goal',content:'Old goal',status:'superseded'}],hubs:[{url:'https://example.com',title:'Guide'}]}]};
- });
+ },{maxItems:24,maxChars:16000,recentItems:8});
  assert.equal(calls,1);assert.deepEqual(context.history.map(m=>m.role),['user','assistant']);
  assert.equal(context.history[1].content,JSON.stringify(ui));
  assert.deepEqual(context.mem.items,[{kind:'goal',content:'Recruit Rain',edited_by:'user'}]);
  assert.equal(context.hubs[0].url,'https://example.com');
- await assert.rejects(loadChatContext('player','other',async()=>({rows:[]})),e=>e.status===404);
+ await assert.rejects(loadChatContext('player','other','question',async()=>({rows:[]})),e=>e.status===404);
 });

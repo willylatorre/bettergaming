@@ -10,6 +10,7 @@ import { createKnowledgeServer } from './knowledge.mjs';
 import { searchLive,normalizeSource } from './live.mjs';
 import { deploymentMode } from './entitlements.mjs';
 import { uiPrompt,splitAnswer } from './ui.mjs';
+import {boundMemoryContext,memoryRetrievalLimits} from './memory-retrieval.mjs';
 const autoModel={id:'openrouter/auto',name:'OpenRouter Auto',chat:true,input:null,output:null};
 const perMillion=value=>{if(value==null||String(value).trim()==='')return null;const n=Number(value);return Number.isFinite(n)&&n>=0&&Number.isFinite(n*1e6)?Number((n*1e6).toPrecision(12)):null;};
 export function normalizeModels(rows){
@@ -138,17 +139,9 @@ export function budgetHistory(history,maxChars=24000){
  if(selected.length>1&&selected[0].role==='assistant')selected.shift();
  return selected;
 }
-export function budgetMemory(mem,maxChars=16000){
- const progress=mem?.progress||'',items=[],base={progress,items};
- let remaining=maxChars-JSON.stringify(base).length;
- const candidates=[...(mem?.items||[])].reverse();
- // User-edited facts have priority over inferred/older memory.
- candidates.sort((a,b)=>Number(b.edited_by==='user')-Number(a.edited_by==='user'));
- for(const item of candidates){
-  const length=JSON.stringify(item).length+1;
-  if(length<=remaining){items.push(item);remaining-=length;}
- }
- return base;
+export function budgetMemory(mem,maxChars){
+ const limits=memoryRetrievalLimits();
+ return boundMemoryContext(mem,{...limits,maxChars:maxChars??limits.maxChars});
 }
 // Deliberately narrow retrieval-first eligibility: self-contained definitions/effects.
 // Recommendations, progression, follow-ups and media requests stay with the agent.

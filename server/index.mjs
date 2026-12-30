@@ -218,7 +218,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
    const i=z.object({message:z.string().trim().min(1).max(12000),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
    let lease,lockHeld=true;
    const releaseLocal=()=>{if(lockHeld){activeChats.delete(lock);lockHeld=false;}};
-   try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceChatDailyRates(p.id);await reserveChat(p,game,i.requestId);markPerf('admission');const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const context=await loadChatContext(p.id,game);markPerf('history');
+   try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceChatDailyRates(p.id);await reserveChat(p,game,i.requestId);markPerf('admission');const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const context=await loadChatContext(p.id,game,i.message);markPerf('history');
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
    res.once('close',onClose);if(res.destroyed)abort.abort();
    let providerWork;
