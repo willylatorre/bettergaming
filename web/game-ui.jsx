@@ -15,11 +15,11 @@ function Table({props}){
  return <Widget title={props.title} icon={Table2}><div className="comparison-table-wrap" tabIndex={0} role="region" aria-label={props.title}><table className="comparison-table game-data-table"><thead><tr>{props.columns.map((column,i)=><th key={i} scope="col">{column}</th>)}</tr></thead><tbody>{props.rows.map((row,i)=><tr key={i}>{row.map((cell,j)=>j===0?<th scope="row" key={j}>{cell}</th>:<td key={j}>{cell}</td>)}</tr>)}</tbody></table></div></Widget>;
 }
 function PartyBuild({props}){
- return <Widget title={props.title} icon={Users}><div className="party-grid">{props.members.map((member,i)=><article key={i} className="party-member"><div className="party-member-title"><span className="member-avatar" aria-hidden="true">{member.name.trim().charAt(0).toUpperCase()}</span><div><h4>{member.name}</h4><span className="member-role">{member.role}</span></div></div><div className="equipment-list" aria-label="Equipment or Visions">{member.equipment.map((item,j)=><span key={j}>{item}</span>)}</div><p>{member.notes}</p></article>)}</div></Widget>;
+ return <Widget title={props.title} icon={Users}><div className="party-grid">{props.members.map((member,i)=><article key={i} className="party-member"><div className="party-member-title"><span className="member-avatar" aria-hidden="true"><UserRound size={19}/></span><div><h4>{member.name}</h4><span className="member-role">{member.role}</span></div></div><div className="party-loadout"><span className="character-profile-label">Recommended</span><div className="equipment-list" aria-label="Recommended equipment or Visions">{member.equipment.map((item,j)=><span key={j}>{item}</span>)}</div></div>{member.alternatives?.length>0&&<div className="party-alternatives"><span className="character-profile-label">Alternatives</span><div className="equipment-list">{member.alternatives.map((item,j)=><span key={j}>{item}</span>)}</div></div>}<p>{member.notes}</p></article>)}</div></Widget>;
 }
 function CharacterProfile({props}){
  return <Widget title={props.title} icon={UserRound}><div className="character-profile">
-  <div className="character-profile-head"><span className="member-avatar member-avatar-large" aria-hidden="true">{props.name.trim().charAt(0).toUpperCase()}</span><div><h4>{props.name}</h4><span className="member-role">{props.role}{props.element?' · '+props.element:''}</span></div></div>
+  <div className="character-profile-head"><span className="member-avatar member-avatar-large" aria-hidden="true"><UserRound size={23}/></span><div><h4>{props.name}</h4><span className="member-role">{props.role}{props.element?' · '+props.element:''}</span></div></div>
   {props.abilities?.length>0&&<div className="character-profile-section"><span className="character-profile-label">Abilities</span><div className="equipment-list">{props.abilities.map((ability,i)=><span key={i}>{ability}</span>)}</div></div>}
   {props.equipment?.length>0&&<div className="character-profile-section"><span className="character-profile-label">Equipment or Visions</span><div className="equipment-list">{props.equipment.map((item,i)=><span key={i}>{item}</span>)}</div></div>}
   {props.notes&&<p className="character-profile-notes">{props.notes}</p>}
@@ -32,8 +32,11 @@ function EquipmentComparison({props}){
 function ProgressionPath({props}){
  return <Widget title={props.title} icon={Route}><div className="progression-list">{props.rows.map((row,i)=><div className="progression-row" key={i}><strong>{row.name}</strong><ol className="progression-steps">{row.steps.map((step,j)=><li key={j}>{j>0&&<ArrowRight size={14} aria-hidden="true"/>}<span>{step}</span></li>)}</ol></div>)}</div></Widget>;
 }
+function RouteStepper({props}){
+ return <Widget title={props.title} icon={Route}><ol className="route-stepper">{props.steps.map((step,i)=><li key={i}><span className="route-step-index" aria-hidden="true">{i+1}</span><div className="route-step-body"><strong>{step.title}</strong>{step.location&&<span className="route-step-location">{step.location}</span>}{step.detail&&<p>{step.detail}</p>}</div></li>)}</ol></Widget>;
+}
 function ProgressionTimeline({props}){
- return <Widget title={props.title} icon={Milestone}><ol className="timeline-list">{props.milestones.map((milestone,i)=><li key={i} className="timeline-item"><span className="timeline-marker" aria-hidden="true"/><div className="timeline-content"><span className="timeline-label">{milestone.label}</span><strong>{milestone.title}</strong>{milestone.detail&&<p>{milestone.detail}</p>}</div></li>)}</ol></Widget>;
+ return <Widget title={props.title} icon={Milestone}><ol className="timeline-list">{props.milestones.map((milestone,i)=><li key={i} className="timeline-item"><span className="timeline-marker" aria-hidden="true"><Milestone size={13}/></span><div className="timeline-content"><span className="timeline-label">{milestone.label}</span><strong>{milestone.title}</strong>{milestone.detail&&<p>{milestone.detail}</p>}</div></li>)}</ol></Widget>;
 }
 function BossStrategy({props}){
  return <Widget title={props.title} icon={Shield}><Accordion defaultValue={['phase-0']} className="boss-phases">{props.phases.map((phase,i)=><AccordionItem key={i} value={'phase-'+i} className="boss-phase"><AccordionHeader className="boss-phase-header"><AccordionTrigger className="boss-phase-trigger"><span>{phase.name}</span><ChevronDown size={16} aria-hidden="true"/></AccordionTrigger></AccordionHeader><AccordionPanel className="boss-phase-panel"><ul>{phase.details.map((detail,j)=><li key={j}>{detail}</li>)}</ul></AccordionPanel></AccordionItem>)}</Accordion></Widget>;
@@ -44,12 +47,12 @@ function QuestChecklist({props}){
  return <Widget title={props.title} icon={ListChecks}>
   <div className="quest-progress"><progress value={completed} max={props.items.length} aria-label="Checklist progress"/><span aria-live="polite">{completed}/{props.items.length} checked</span></div>
   <div className="quest-items">{props.items.map((item,i)=><label key={i} className={'quest-item'+(checked.has(i)?' completed':'')}><Checkbox className="game-check-control" checked={checked.has(i)} onCheckedChange={value=>setChecked(prev=>{const next=new Set(prev);if(value===true)next.add(i);else next.delete(i);return next;})}><CheckboxIndicator className="game-check-indicator"><Check size={14} aria-hidden="true"/></CheckboxIndicator></Checkbox><span>{item}</span></label>)}</div>
-  <small className="quest-note">Checkmarks are local to this view.</small>
+  <div className="quest-footer"><small className="quest-note">Saved only in this view.</small>{completed>0&&<button type="button" className="quest-reset" onClick={()=>setChecked(new Set())}>Reset</button>}</div>
  </Widget>;
 }
 const {registry}=defineRegistry(gameCatalog,{components:{
  Stack:({children})=><div className="game-widget-stack">{children}</div>,
- FactCard,Table,PartyBuild,CharacterProfile,EquipmentComparison,ProgressionPath,ProgressionTimeline,BossStrategy,QuestChecklist
+ FactCard,Table,PartyBuild,CharacterProfile,EquipmentComparison,ProgressionPath,RouteStepper,ProgressionTimeline,BossStrategy,QuestChecklist
 }});
 export function Generative({ui}){
  const spec=useMemo(()=>normalizeUi(ui),[ui]);

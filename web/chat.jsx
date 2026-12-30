@@ -3,6 +3,7 @@ import {Gamepad2,Sparkles,ArrowRight,LoaderCircle,Send} from 'lucide-react';
 import {useChat} from '@ai-sdk/react';
 import {DefaultChatTransport} from 'ai';
 import {Markdown} from './markdown.jsx';
+import {Mark} from './landing.jsx';
 import {LiveSources} from './live-sources.jsx';
 import {api} from './api.mjs';
 import {toChatMessages,chatMessageText} from './workspace.mjs';
@@ -17,7 +18,7 @@ const SUGGESTIONS=['What should I prioritize at my current chapter?','Help me op
 // The SDK replaces only the active message while streaming. Completed rows
 // keep stable text and UI props, even if source state changes.
 const MessageRow=memo(function MessageRow({role,text,ui,sources,saved,pendingSources,canSave,scope,onSave}){
- return <div className={'message '+role}>{role==='assistant'&&<div className="assistant-avatar"><Sparkles size={18}/></div>}<div className="message-body"><MessageMarkdown>{text||' '}</MessageMarkdown><Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}</div></div>;
+ return <div className={'message '+role}>{role==='assistant'&&<div className="assistant-avatar" aria-label="BetterGaming"><Mark/></div>}<div className="message-body">{text.trim()&&<MessageMarkdown>{text}</MessageMarkdown>}<Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}</div></div>;
 });
 
 // Only the composer subscribes to the draft. Typing cannot render the transcript.
@@ -78,7 +79,7 @@ export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visibl
   const trace=chatPerf.current;if(!trace)return;
   trace.commits++;
   if(busy){trace.busySeen=true;if(visible)perfPaint(trace,'feedbackMs');}
-  if(trace.busySeen&&visible){const last=messages.at(-1);if(last?.role==='assistant'&&chatMessageText(last).trim())perfPaint(trace,'firstVisibleTokenMs');}
+  if(trace.busySeen&&visible){const last=messages.at(-1);if(last?.role==='assistant'&&(chatMessageText(last).trim()||last.parts.some(part=>part.type==='data-ui'&&part.data)))perfPaint(trace,'firstVisibleTokenMs');}
   if(!busy&&trace.busySeen){finishPerf(trace,status==='error'?'error':'complete');chatPerf.current=null;}
  });
  async function reconcile(){const version=chatVersion.current,value=await onRefresh(game.id);if(value&&(!value.gameId||value.gameId===game.id)&&version===chatVersion.current)setMessages(toChatMessages(value.messages));}
