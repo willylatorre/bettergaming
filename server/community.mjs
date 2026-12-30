@@ -5,6 +5,7 @@ import {normalizeSource} from './live.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
 import {invalidateGameKnowledge} from './knowledge-cache.mjs';
 import {measureQuery} from './performance.mjs';
+import {enqueueMirror,wakeMirror,mirrorConfig} from './github-mirror.mjs';
 
 export const visibleGames="(g.scope='community' AND g.publication='published' OR g.owner_id=$1 AND g.publication IN ('published','pending'))";
 export const publicGames="g.scope='community' AND g.publication='published'";
@@ -143,7 +144,7 @@ export async function submitProposal(player,gameId,input){
  const result=await transaction(async sql=>{
   const game=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[gameId])).rows[0];
   if(!game||game.scope!=='community'||game.publication!=='published')throw failure('Game not found',404);
-  const current=(await sql('SELECT markdown,revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[gameId,input.path])).rows[0];
+  const current=(await sql('SELECT markdown,revision,license FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[gameId,input.path])).rows[0];
   if(!current)throw failure('Document not found',404);
   if(kind==='edit'){
    if(input.baseRevision!==current.revision)throw failure('Document changed; reload before editing.',409);
@@ -164,6 +165,7 @@ export async function submitProposal(player,gameId,input){
   const id=randomUUID();
   await sql("INSERT INTO knowledge_proposals(id,game_id,path,kind,base_revision,summary,body_markdown,note_text,quoted_text,report_reason,source_url,author_player_id,license_granted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
    [id,gameId,input.path,kind,current.revision,summary,kind==='edit'?input.markdown:null,kind==='edit'?null:input.note,kind==='edit'?null:(input.quotedText||''),kind==='report'?input.reason:null,input.source||'',player,kind!=='report'&&input.licenseGranted===true]);
+  if(kind==='edit')await enqueueMirror(sql,id,current.markdown,current.license);
   return {id,status:'pending',duplicate:false};
  });
  if(!result.duplicate){
@@ -182,8 +184,9 @@ export async function listProposals({gameId=null,viewerId=null,includeAll=false,
  if(id){values.push(id);where+=' AND kp.id=$'+values.length;}
  const detail=summaryOnly?'':",kp.body_markdown,kp.note_text,kp.quoted_text,d.markdown AS current_markdown,COALESCE(dr.markdown,CASE WHEN d.revision=kp.base_revision THEN d.markdown END) AS base_markdown";
  const revisionJoin=summaryOnly?'':'LEFT JOIN document_revisions dr ON dr.game_id=kp.game_id AND dr.path=kp.path AND dr.revision=kp.base_revision';
+ const mirrorFields=includeAll?`,CASE WHEN o.status='queued' AND NOT ${mirrorConfig()?'true':'false'} THEN 'disabled' ELSE o.status END AS github_status,o.repository AS github_repository,o.pr_number AS github_pr_number,o.error AS github_error`:'';
  const projection=`SELECT kp.id,kp.game_id,g.title AS game_title,kp.path,kp.kind,kp.base_revision,kp.summary,kp.report_reason,kp.source_url,kp.license_granted,kp.status,kp.ai_assessment,kp.merged_revision,kp.created_at,kp.updated_at,kp.reviewed_at,kp.review_reason,
-  COALESCE(p.username,'Contributor') AS author,COALESCE(reviewer.username,CASE WHEN kp.reviewed_by IS NOT NULL THEN 'Reviewer' END) AS reviewer,d.revision AS current_revision${detail},
+  COALESCE(p.username,'Contributor') AS author,COALESCE(reviewer.username,CASE WHEN kp.reviewed_by IS NOT NULL THEN 'Reviewer' END) AS reviewer,d.revision AS current_revision${detail}${mirrorFields},
   (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=1) AS upvotes,
   (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=-1) AS downvotes,
   COALESCE((SELECT v.value FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.player_id=$1),0) AS my_vote
@@ -191,6 +194,7 @@ export async function listProposals({gameId=null,viewerId=null,includeAll=false,
   LEFT JOIN players reviewer ON reviewer.id=kp.reviewed_by
   LEFT JOIN documents d ON d.game_id=kp.game_id AND d.path=kp.path
   ${revisionJoin}
+  ${includeAll?'LEFT JOIN knowledge_pr_outbox o ON o.proposal_id=kp.id':''}
   WHERE ${where}`;
  const order=summaryOnly?'CASE WHEN upvotes+downvotes=0 THEN -1 ELSE upvotes::float/(upvotes+downvotes) END DESC,upvotes+downvotes DESC,created_at DESC,id':'created_at DESC,id';
  return (await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT 200',values)).rows;
@@ -220,6 +224,7 @@ export async function reviewProposal(id,reviewer,action,{reason=""}={}){
   if(proposal.status!=='pending')throw failure('Submission is not awaiting review.');
   if(action==='reject'){
    await sql("UPDATE knowledge_proposals SET status='rejected',reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000)]);
+   await wakeMirror(sql,id);
    return {status:'rejected'};
   }
   if(action!=='approve')throw failure('Unsupported review action.',400);
@@ -228,10 +233,12 @@ export async function reviewProposal(id,reviewer,action,{reason=""}={}){
    const current=(await sql('SELECT revision FROM documents WHERE game_id=$1 AND path=$2 FOR UPDATE',[proposal.game_id,proposal.path])).rows[0];
    if(!current||current.revision!==proposal.base_revision){
     await sql("UPDATE knowledge_proposals SET status='stale',reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,reviewer]);
+    await wakeMirror(sql,id);
     return {status:'stale'};
    }
    await mergeDocument(sql,{id:null,player_id:proposal.author_player_id,game_id:proposal.game_id},{path:proposal.path,markdown:proposal.body_markdown,baseRevision:proposal.base_revision,summary:proposal.summary||'Visitor edit '+proposal.path,provenance:{url:proposal.source_url||'',method:'visitor-proposal',proposalId:id}},reviewer,'CC-BY-SA-4.0');
    await sql("UPDATE knowledge_proposals SET status='approved',merged_revision=$2,reviewed_by=$3,reviewed_at=now(),updated_at=now(),review_reason=$4 WHERE id=$1",[id,proposal.base_revision+1,reviewer,String(reason).trim().slice(0,1000)]);
+   await wakeMirror(sql,id);
    return {status:'approved',revision:proposal.base_revision+1};
   }
   await sql("UPDATE knowledge_proposals SET status='approved',reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000)]);

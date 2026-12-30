@@ -239,6 +239,22 @@ CREATE TABLE IF NOT EXISTS knowledge_proposals (
 ALTER TABLE knowledge_proposals ADD COLUMN IF NOT EXISTS review_reason text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS knowledge_proposals_game_status_idx ON knowledge_proposals(game_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS knowledge_proposals_author_created_idx ON knowledge_proposals(author_player_id,created_at DESC);
+-- GitHub is an optional audit mirror, not a publication dependency.
+CREATE TABLE IF NOT EXISTS knowledge_pr_outbox (
+ proposal_id uuid PRIMARY KEY REFERENCES knowledge_proposals(id) ON DELETE CASCADE,
+ base_hash text NOT NULL,
+ repository text,
+ base_branch text,
+ pr_number integer,
+ head_sha text,
+ merge_started boolean NOT NULL DEFAULT false,
+ generation integer NOT NULL DEFAULT 0,
+ status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','retry','linked','synced','closed','error','conflict')),
+ attempts integer NOT NULL DEFAULT 0,
+ error text,
+ next_attempt_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS knowledge_pr_outbox_due_idx ON knowledge_pr_outbox(next_attempt_at) WHERE status IN ('queued','retry','linked');
 CREATE TABLE IF NOT EXISTS knowledge_proposal_votes (
  proposal_id uuid NOT NULL REFERENCES knowledge_proposals(id) ON DELETE CASCADE,
  player_id uuid NOT NULL REFERENCES players(id),
