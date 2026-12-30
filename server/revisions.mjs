@@ -1,3 +1,4 @@
+import {replaceDocumentSections} from './document-sections.mjs';
 import {query} from './store.mjs';
 import {transaction} from './community.mjs';
 import {invalidateGameKnowledge} from './knowledge-cache.mjs';
@@ -38,6 +39,7 @@ export async function restoreRevision(game,path,player,{revision,expectedRevisio
   if(previous.markdown===current.markdown)throw fail('The current document already has this content.',409);
   await sql('UPDATE documents SET markdown=$3,revision=revision+1,updated_at=now(),license=$4 WHERE game_id=$1 AND path=$2',[game,path,previous.markdown,previous.license??null]);
   await sql("UPDATE document_revisions SET kind='restore',actor_id=$4,summary=$5,restored_from=$6,provenance=$7 WHERE game_id=$1 AND path=$2 AND revision=$3",[game,path,current.revision+1,player.id,reason,revision,JSON.stringify(previous.provenance||{})]);
+  await replaceDocumentSections(sql,game,path,current.revision+1,previous.markdown);
   invalidateGameKnowledge(game);
   return {revision:current.revision+1,restoredFrom:revision};
  });
