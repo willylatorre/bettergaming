@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, ExternalLink, FileText, Globe, Lock, Plus, Save, Search, Send } from 'lucide-react';
-import { GameLogo, KnowledgeReader, TextDiff } from './community.jsx';
+import {GameLogo} from './game-logo.jsx';
+import {KnowledgeReader} from './knowledge-reader.jsx';
+import {TextDiff} from './text-diff.jsx';
 import { RevisionHistory } from './revision-history.jsx';
 import { SearchSelect } from './search-select.jsx';
 import { documentLabel } from './catalog.mjs';

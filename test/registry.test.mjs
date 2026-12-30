@@ -25,7 +25,8 @@ test('real React JSON Render registry renders legacy and new gaming widgets',asy
 test('community review renders added and removed lines and pending source status',async()=>{
  const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
  try{
-  const {TextDiff,GameLogo}=await vite.ssrLoadModule('/web/community.jsx');
+  const {TextDiff}=await vite.ssrLoadModule('/web/text-diff.jsx');
+  const {GameLogo}=await vite.ssrLoadModule('/web/game-logo.jsx');
   const {LiveSources}=await vite.ssrLoadModule('/web/live-sources.jsx');
   const diff=renderToStaticMarkup(React.createElement(TextDiff,{before:'same\nold',after:'same\nnew'}));
   assert.match(diff,/diff-line remove/);assert.match(diff,/diff-line add/);assert.match(diff,/old/);assert.match(diff,/new/);
@@ -48,7 +49,7 @@ test('responsive drawer uses an accessible dialog trigger and knowledge categori
  const previous=globalThis.location;
  try{
   const {NavigationDrawer}=await vite.ssrLoadModule('/web/navigation-drawer.jsx');
-  const {KnowledgeReader}=await vite.ssrLoadModule('/web/community.jsx');
+  const {KnowledgeReader}=await vite.ssrLoadModule('/web/knowledge-reader.jsx');
   const drawer=renderToStaticMarkup(React.createElement(NavigationDrawer,{open:false,onOpenChange:()=>{},title:'Game knowledge',trigger:'Browse knowledge'},'Navigation'));
   assert.match(drawer,/Browse knowledge/);assert.match(drawer,/<button/);assert.match(drawer,/aria-haspopup="dialog"/);
   globalThis.location={hash:''};

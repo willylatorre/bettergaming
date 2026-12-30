@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ArrowLeft, ArrowRight, BookOpen, Gamepad2, LoaderCircle, Search, FileText } from 'lucide-react';
-import { Header } from './landing.jsx';
+import { Header } from './public-header.jsx';
 import './games.css';
 
 function GameMark({title}){

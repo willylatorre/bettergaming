@@ -2,8 +2,8 @@ import React,{Activity,memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef
 import {Gamepad2,Sparkles,ArrowRight,LoaderCircle,Send,Square} from 'lucide-react';
 import {useChat} from '@ai-sdk/react';
 import {DefaultChatTransport} from 'ai';
-import {Markdown} from './markdown.jsx';
-import {Mark} from './landing.jsx';
+import {lazyView,ViewBoundary} from './lazy-view.jsx';
+import {Mark} from './mark.jsx';
 import {LiveSources} from './live-sources.jsx';
 import {api} from './api.mjs';
 import {toChatMessages,chatMessageText} from './workspace.mjs';
@@ -12,7 +12,8 @@ import {beginPerf,captureTrace,perfPaint,finishPerf} from './performance.mjs';
 
 const GameUI=React.lazy(()=>import('./game-ui.jsx').then(module=>({default:module.Generative})));
 const Generative=memo(function Generative({ui}){return ui?<React.Suspense fallback={null}><GameUI ui={ui}/></React.Suspense>:null;});
-const MessageMarkdown=memo(Markdown);
+const Markdown=lazyView(()=>import('./markdown.jsx'),'Markdown');
+const MessageMarkdown=memo(function MessageMarkdown({children}){return <ViewBoundary fallback={<p style={{whiteSpace:'pre-wrap'}}>{children}</p>}><React.Suspense fallback={<p style={{whiteSpace:'pre-wrap'}}>{children}</p>}><Markdown>{children}</Markdown></React.Suspense></ViewBoundary>});
 const EMPTY_SET=new Set();
 const SUGGESTIONS=['What should I prioritize at my current chapter?','Help me optimize my party and leveling.','What useful items can I obtain now?','Explain the core combat mechanics.'];
 
@@ -66,7 +67,7 @@ const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSou
  })}{busy&&<div className="activity" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" aria-hidden="true"/>{chatActivity(messages.at(-1))}</div>}</div>}</div></div>;
 });
 
-export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,sessionEpoch,notify,canSave,visible}){
+export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,sessionEpoch,notify,canSave,visible,onVisibleReady}){
  const [saved,setSaved]=useState(()=>new Set(state.savedSources||[])),[pendingSources,setPendingSources]=useState(()=>new Set(state.pendingSources||[])),[sourcesPending,setSourcesPending]=useState(!!state.sourcesPending);
  useEffect(()=>{setSaved(new Set(state.savedSources||[]));setPendingSources(new Set(state.pendingSources||[]));setSourcesPending(!!state.sourcesPending);},[state.savedSources,state.pendingSources,state.sourcesPending]);
  // The SDK finish event no longer waits for source review. Reconcile only
@@ -105,6 +106,7 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
   onFinish:({isAbort})=>{if(isAbort){finishPerf(chatPerf.current,'cancelled');chatPerf.current=null;}void reconcile();},onError:()=>{void reconcile();}
  });
  const busy=status==='submitted'||status==='streaming';
+ useEffect(()=>{if(visible)onVisibleReady?.(game.id)},[visible,game.id,onVisibleReady]);
  // Activity only hides the presentation, so this cleanup runs on real unmount
  // (for example logout), not when another game becomes active.
  useEffect(()=>()=>{void stop();},[stop]);
@@ -140,7 +142,7 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
  }
  const send=useCallback(question=>{
   const q=question.trim();if(!q||busy||sending.current)return false;
-  sending.current=true;chatVersion.current++;chatPerf.current=beginPerf('chat-client');follow.current=true;setSendVersion(v=>v+1);clearError();
+  void Markdown.preload().catch(()=>{});sending.current=true;chatVersion.current++;chatPerf.current=beginPerf('chat-client');follow.current=true;setSendVersion(v=>v+1);clearError();
   void sendMessage({text:q}).catch(e=>{finishPerf(chatPerf.current,'error');chatPerf.current=null;notify(e.message);}).finally(()=>{sending.current=false;});
   return true;
  },[busy,clearError,sendMessage,notify]);

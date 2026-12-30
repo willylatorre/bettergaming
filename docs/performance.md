@@ -63,3 +63,23 @@ Expected generation count for a sufficiently grounded simple question: 1, instea
 The authenticated workspace bootstrap replaces the sequential session, library, entitlement and selected-game state requests with one request (entitlement and games read concurrently). State and history responses return the newest 25 messages plus a cursor, with older and incremental pages scoped to the signed-in player and selected game. The in-memory cache is reset per session, deduplicates in-flight loads and keeps fresh state for 30 seconds; hover/focus prefetch warms likely navigation. Revisit renders cached state immediately while expired state revalidates. The SDK keeps active streams and optimistic messages; completed/aborted chats reconcile persisted message IDs with bounded forward pages rather than rereading the entire state. Memory uses a separate targeted read, and the existing source-status lifecycle remains independent.
 
 The initial message count bound drops from 100 to 25 (75% fewer rows at the maximum; bytes and real navigation latency vary). Normal successful chat reconciliation reads only newly persisted messages (typically two), not the full game state. The server trace includes the workspace bootstrap route. Deterministic race and cursor fixtures cover cache deduplication, stale responses, session reset, pagination and bigint precision. No browser/provider benchmarks or PostgreSQL service tests ran; use deployed metrics for actual timings.
+
+## Route-level JavaScript (#40)
+
+The HTML entry now selects a lazy route. Authenticated workspace views have independent Suspense/error boundaries; intent (hover/focus and navigation) preloads the requested view, sharing the same import promise. Direct workspace links warm their selected view in parallel with bootstrap. Save-Data suppresses speculative imports. Mobile-only drawers, contribution tools, Markdown, JSON Render and the Lexical editor load when required. The landing example still uses the real JSON Render components. The workspace only mounts chat controllers for visited games, preserving the AI SDK stream and its Activity-hidden presentation across navigation. Navigation traces end after the visible Chat commits, including any deferred chat download.
+
+Production artifact comparison using gzip on unique built JS files in each route's static import closure (decimal kB, no browser/provider benchmark):
+
+| Route | Previous eager entry | New JS |
+| --- | ---: | ---: |
+| HTML entry (shared runtime) | 252.1 | 68.7 |
+| Landing shell | 252.1 | 73.3 |
+| Landing including interactive JSON Render preview | not separately measured | 155.7 |
+| Public catalog | 252.1 | 74.8 |
+| Signed-in workspace shell | 252.1 | 78.1 |
+| Empty desktop chat | 252.1 | 133.1 |
+| Desktop chat with Markdown history | 252.1 | 183.8 |
+| Mobile chat with Markdown history and drawer code | 252.1 | 226.7 |
+| Desktop Studio (before editor opens) | 252.1 | 168.3 |
+
+The previous 821.3 kB minified monolith is gone; the largest remaining JS chunk is the on-demand Lexical editor (347.2 kB / 114.1 kB gzip). The entry CSS dropped from 80.8 kB to 37.0 kB (16.6 to 8.3 gzip); view styles load separately. Static route graphs exclude further conditional loading such as JSON Render history widgets, popup sheet presentation and the editor. The Vite build guards against unintended eager route/dependency imports and prints compressed route closures in CI. These byte counts are not page-load, parsing, execution or interaction latency measurements; confirm real desktop/mobile and OAuth navigation behavior on a deployed browser. No local browser or provider benchmark was run.
