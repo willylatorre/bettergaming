@@ -46,9 +46,12 @@ test('agent tool adapter scopes real MCP requests to the active game',async()=>{
   assert.equal(typeof model.createAgentTools,'function');
   const events=[],tools=await model.createAgentTools(client,'active-game',ev=>events.push(ev));
   assert.deepEqual(tools.map(t=>t.function.name),['search_knowledge']);
-  const result=await tools[0].function.execute({query:'boss',game:'another-game'});
+  const result=await tools[0].function.execute({query:'boss',game:'another-game'},{callId:'fixture-call'});
   assert.deepEqual(JSON.parse(result[0].text),{game:'active-game',query:'boss'});
-  assert.deepEqual(events,[{type:'tool',name:'search_knowledge'}]);
+  assert.deepEqual(events,[{type:'tool-start',name:'search_knowledge',id:'fixture-call'},{type:'tool-end',id:'fixture-call',ok:true}]);
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(tools[0].function.execute({query:'boss'},{callId:'aborted-call',signal:controller.signal}),{name:'AbortError'});
+  assert.deepEqual(events.slice(-2),[{type:'tool-start',name:'search_knowledge',id:'aborted-call'},{type:'tool-end',id:'aborted-call',ok:false}]);
  }finally{await client.close();await server.close();}
 });
 test('OpenRouter Agent SDK executes an MCP lookup and streams the final answer',async()=>{
@@ -79,6 +82,7 @@ test('OpenRouter Agent SDK executes an MCP lookup and streams the final answer',
  assert.equal(searched,true);assert.equal(requests.length,2);assert.equal(requests[0].tool_choice,'required');
  assert.equal(requests[1].tool_choice,'auto');assert.ok(requests[1].input.some(i=>i.type==='function_call_output'));
  assert.equal(answer.content,final);assert.equal(answer.usage.modelCalls,2);
- assert.ok(events.some(e=>e.type==='tool'&&e.name==='search_knowledge'));
+ assert.ok(events.some(e=>e.type==='tool-start'&&e.name==='search_knowledge'&&e.id==='call_1'));
+ assert.ok(events.some(e=>e.type==='tool-end'&&e.id==='call_1'&&e.ok));
  assert.ok(events.some(e=>e.type==='delta'));
 });
