@@ -404,13 +404,17 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
     event.preventDefault();
     setBusy(true);
     try {
-      await api('/api/studio/ingest', { game, path, source, text, fetchSource, authorized, licenseGranted });
+      const receipt = await api('/api/studio/ingest', { game, path, source, text, fetchSource, authorized, licenseGranted });
+      if(!receipt?.id)throw Error('No ingestion job was returned. Your draft is still here.');
+      setJobs(current=>[{id:receipt.id,game_id:game,kind:'ingestion',status:receipt.status||'queued',path,source},...current.filter(job=>job.id!==receipt.id)]);
+      setSelected({jobId:receipt.id,initial:{id:receipt.id,game_id:game,kind:'ingestion',status:'queued',path,source}});
+      setTab('current');
       setText('');
       setSource('');
       setFetchSource(false);
       setAuthorized(false);
       setLicenseGranted(false);
-      notify(isLocal ? 'Source queued for automatic processing' : 'Source queued for community review');
+      notify('Source queued. The AI will merge it with the current knowledge; track the resulting draft in Ingestion activity.');
       await load();
     } catch (error) {
       notify(error.message);
@@ -534,9 +538,9 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
   async function retryJob(job) {
     try {
       await api('/api/studio/jobs/' + job.id + '/retry', {});
-      setSelected(null);
+      setSelected({jobId:job.id});
       await load();
-      notify('Proposal queued again');
+      notify('Regeneration queued');
     } catch (error) {
       notify(error.message);
     }
@@ -576,6 +580,7 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
   );
   const gameGaps = gaps.filter(gap => gap.game_id === game);
   const gameJobs = jobs.filter(job => job.game_id === game);
+  const selectedJob=gameJobs.find(job=>job.id===selected?.jobId)||(selected?.initial?.game_id===game?selected.initial:null);
   const pendingPaths = useMemo(
     () => new Set(gameJobs
       .filter(job => job.kind === 'ingestion' && job.status === 'review')
@@ -680,6 +685,27 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
             />
           ) : (
             <div className="studio-current">
+              {selectedJob && (
+                <div className="panel review">
+                  <div className="section-heading">
+                    <h3>{selectedJob.result?.path || selectedJob.result?.summary || (selectedJob.path==='auto'?'General knowledge':selectedJob.path) || selectedJob.kind}</h3>
+                    <button className="secondary" onClick={() => setSelected(null)}>Close</button>
+                  </div>
+                  <span className={'status '+selectedJob.status}>{selectedJob.status==='running'?'Generating merged draft':selectedJob.status}</span>
+                  {['queued','running'].includes(selectedJob.status)&&<p className="muted" role="status">The AI will combine the submitted source with the current target document. A reviewable draft is not ready yet.</p>}
+                  {selectedJob.error && <div className="error" role="alert">{selectedJob.error}</div>}
+                  {selectedJob.result?.markdown && (
+                    <>
+                      <p>{selectedJob.result.summary}</p>
+                      <TextDiff before={selectedJob.result.before} after={selectedJob.result.markdown} />
+                    </>
+                  )}
+                  {selectedJob.status === 'review' && <p className="muted">Merged draft is ready and awaiting community review. {me?.admin&&<a href={'/community/review?job='+encodeURIComponent(selectedJob.id)}>Review contribution</a>}</p>}
+                  {selectedJob.status === 'failed' && (
+                    <button className="secondary" onClick={() => retryJob(selectedJob)}>Retry</button>
+                  )}
+                </div>
+              )}
               <KnowledgeReader
                 key={game}
                 detail={detail}
@@ -688,7 +714,8 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
                 emptyTitle="No knowledge documents yet"
                 emptyText="Use Contribute to add the first guide, upload a document or add a link."
                 pendingPaths={pendingPaths}
-                onContribute={docPath => startEdit(docPath)}
+                onContribute={docPath => {setPath(docPath);setMode('text');setTab('contribute');setEditing(null);}}
+                onEdit={docPath => startEdit(docPath)}
                 renderDocumentFooter={canViewHistory ? doc => (
                   <RevisionHistory
                     key={game + '/' + doc.path}
@@ -728,9 +755,9 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
                   {gameJobs.length === 0 ? (
                     <p className="muted">No ingestion jobs yet for this game.</p>
                   ) : gameJobs.map(job => (
-                    <button className="job-row" key={job.id} onClick={() => setSelected({ job })}>
+                    <button className="job-row" key={job.id} onClick={() => setSelected({ jobId:job.id })}>
                       <span>
-                        <strong>{job.result?.path || job.result?.summary || job.kind}</strong>
+                        <strong>{job.result?.path || job.result?.summary || (job.path==='auto'?'General knowledge':job.path) || job.kind}</strong>
                         <small>{job.source || 'Contributed notes'}</small>
                       </span>
                       <span className={'status ' + job.status}>{job.status}</span>
@@ -739,25 +766,7 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
                   ))}
                 </div>
               </div>
-              {selected?.job && (
-                <div className="panel review">
-                  <div className="section-heading">
-                    <h3>{selected.job.result?.path || selected.job.result?.summary || selected.job.kind}</h3>
-                    <button className="secondary" onClick={() => setSelected(null)}>Close</button>
-                  </div>
-                  {selected.job.error && <div className="error">{selected.job.error}</div>}
-                  {selected.job.result?.markdown && (
-                    <>
-                      <p>{selected.job.result.summary}</p>
-                      <TextDiff before={selected.job.result.before} after={selected.job.result.markdown} />
-                    </>
-                  )}
-                  {selected.job.status === 'review' && <p className="muted">Awaiting community review.</p>}
-                  {selected.job.status === 'failed' && (
-                    <button className="secondary" onClick={() => retryJob(selected.job)}>Retry</button>
-                  )}
-                </div>
-              )}
+
             </div>
           ))}
 
@@ -765,7 +774,7 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
             <div className="studio-contribute panel stack">
               <div>
                 <h3>Contribute to {currentGame.title}</h3>
-                <p className="muted">General contribution with no specific document selected. Choose a document or general knowledge, or edit a specific document directly from Current knowledge.</p>
+                <p className="muted">Submit new information, and the AI will merge it into a complete updated guide. Choose a target document or let the AI choose. Use Edit document for exact manual changes.</p>
               </div>
               <div className="mode-tabs" role="tablist" aria-label="Contribution type">
                 <button
@@ -866,7 +875,7 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
                     </label>
                   )}
                   <button className="primary" disabled={!canSubmitSource}>
-                    {busy ? 'Working…' : isLocal ? 'Process & save' : 'Create proposal'} <ArrowRight size={16} />
+                    {busy ? 'Submitting…' : isLocal ? 'Merge & save' : 'Generate merged proposal'} <ArrowRight size={16} />
                   </button>
                 </form>
               )}

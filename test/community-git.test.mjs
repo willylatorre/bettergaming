@@ -49,7 +49,7 @@ test('public manifest defaults validate URLs and seed only visible community gam
  assert.throws(()=>parseGameManifest('demo',{...game,logo:'file:///private'}),/Invalid public game logo/);
  assert.throws(()=>parseGameManifest('demo',{...game,knowledgeHubs:[{title:'Private',url:'https://user:password@example.org/'}]}),/Invalid public KnowledgeHub/);
  const calls=[];await syncGameManifest(async(sql,params)=>{calls.push({sql,params});return {rowCount:1};},game);
- assert.match(calls[0].sql,/games.scope='community' AND games.publication='published'/);assert.match(calls[0].sql,/WHEN games.logo='' THEN EXCLUDED.logo ELSE games.logo/);
+ assert.match(calls[0].sql,/games.scope='community' AND games.publication='published'/);assert.match(calls[0].sql,/WHEN games.logo LIKE 'data:image\/%' THEN games.logo ELSE EXCLUDED.logo/);
  assert.match(calls[1].sql,/NOT EXISTS\(SELECT 1 FROM knowledge_hub_removals/);assert.match(calls[1].sql,/ON CONFLICT DO NOTHING/);
  calls.length=0;await syncGameManifest(async(sql,params)=>{calls.push({sql,params});return {rowCount:0};},game);assert.equal(calls.length,1,'local game collision must not seed links');
 });
