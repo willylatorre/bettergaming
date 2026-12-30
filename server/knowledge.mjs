@@ -1,4 +1,5 @@
-import {gitBacked,gitCommit,gitList,gitSearch,gitDocument} from './community-git.mjs';
+import {gitBacked,gitCommit,gitList,gitSearch,gitDocument,gitLinksFor} from './community-git.mjs';
+import {rankPublicSources} from './community-links.mjs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { query } from './store.mjs';
@@ -73,7 +74,7 @@ export function createKnowledgeServer(playerId=null,sql=query){
  register('get_game_info','Get complete metadata for one game: internal ID, title, genre, description, scope, publication, release date, logo, category counts, document count, hub/source counts, and document identifiers (paths).',{game:gameIdSchema},async({game},record)=>cached(`game-info:${game}:${gitBacked(record)?gitCommit():record.knowledge_revision??0}`,game,async()=>{
   const row=(await sql('SELECT '+gameFields+',(SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count,(SELECT count(*)::int FROM knowledge_hubs h WHERE h.game_id=g.id) AS hub_count,(SELECT count(*)::int FROM knowledge_sources s WHERE s.game_id=g.id) AS source_count FROM games g WHERE g.id=$1',[game])).rows[0];
   if(!row)return {error:'Game not found'};
-  if(gitBacked(record)){const listed=gitList(game),count=listed.total;return {game:{...row,document_count:count},categories:listed.categories,documentCount:count,documentIds:listed.documents.map(d=>d.path),documents:listed.documents,nextOffset:listed.nextOffset};}
+  if(gitBacked(record)){const listed=gitList(game),count=listed.total;const hubs=gitLinksFor(game,record,'hub'),sources=gitLinksFor(game,record,'source');return {game:{...row,document_count:count,...(hubs===null?{}:{hub_count:hubs.length,source_count:sources.length})},categories:listed.categories,documentCount:count,documentIds:listed.documents.map(d=>d.path),documents:listed.documents,nextOffset:listed.nextOffset};}
   const categories=await categoriesFor(game,record.knowledge_revision??0);
   const documents=(await sql('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path LIMIT 100',[game])).rows;
   return {game:row,categories,documentCount:row.document_count,documentIds:documents.map(d=>d.path),documents,nextOffset:documents.length<row.document_count?documents.length:null};
@@ -101,12 +102,12 @@ export function createKnowledgeServer(playerId=null,sql=query){
   return cached(key,game,async()=>gitBacked(record)?gitSearch(game,tokens):(await sql(documentSearchSql,[game,tokens,tsqueryFromTokens(tokens)])).rows);
  });
  register('read_document','Read one exact game document, including its source URLs.',{game:gameIdSchema,path:documentPathSchema},async({game,path},record)=>cached(`doc:${game}:${gitBacked(record)?gitCommit():record.knowledge_revision??0}:${path}`,game,async()=>(gitBacked(record)?gitDocument(game,path):(await sql('SELECT path,markdown,revision,updated_at,license FROM documents WHERE game_id=$1 AND path=$2',[game,path])).rows[0])||{error:'Document not found'}));
- register('search_sources','Find previously saved source links for a game. These are trusted bookmarks, not verified factual documents.',{game:gameIdSchema,query:z.string().min(1).max(1000)},async({game,query:term})=>{
+ register('search_sources','Find previously saved source links for a game. These are trusted bookmarks, not verified factual documents.',{game:gameIdSchema,query:z.string().min(1).max(1000)},async({game,query:term},record)=>{
   const tokens=queryTokens(term);
   if(!tokens.length)return [];
   const key=`source-search:${game}:${[...tokens].sort().join(' ')}`;
-  return cached(key,game,async()=> (await sql(sourceSearchSql,[game,tokens,6,tsqueryFromTokens(tokens)])).rows);
+  return cached(key,game,async()=>{const rows=gitLinksFor(game,record,'source');return rows===null?(await sql(sourceSearchSql,[game,tokens,6,tsqueryFromTokens(tokens)])).rows:rankPublicSources(rows,tokens);});
  });
- register('list_knowledge_hubs','List approved prioritized source sites and pages for a game. Check these before broad live search.',{game:gameIdSchema},async({game})=>cached(`hubs:${game}`,game,async()=>(await sql('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY created_at LIMIT 100',[game])).rows));
+ register('list_knowledge_hubs','List approved prioritized source sites and pages for a game. Check these before broad live search.',{game:gameIdSchema},async({game},record)=>cached(`hubs:${game}`,game,async()=>{const rows=gitLinksFor(game,record,'hub');return rows===null?(await sql('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY created_at LIMIT 100',[game])).rows:rows.slice(0,100).map(({url,title})=>({url,title}));}));
  return server;
 }

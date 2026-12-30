@@ -4,6 +4,7 @@ import {mkdir,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {normalizeSource} from './live.mjs';
+import {parseLinks,linkRows} from './community-links.mjs';
 import {chunkMarkdown} from './document-sections.mjs';
 import {knowledgeCache} from './knowledge-cache.mjs';
 
@@ -21,10 +22,17 @@ const gitEnv=()=>({PATH:process.env.PATH,HOME:process.env.HOME,GIT_CONFIG_NOSYST
 async function git(args,{cwd=root(),maxBuffer=64*1024*1024}={}){
  const {stdout}=await execute('git',['-c','core.hooksPath=/dev/null',...args],{cwd,env:gitEnv(),timeout:90000,maxBuffer});return stdout;
 }
-let current={commit:null,games:new Map(),documents:new Map(),histories:new Map()},syncing;
+let current={commit:null,games:new Map(),documents:new Map(),links:new Map(),histories:new Map()},syncing;
 export const gitCommit=()=>current.commit;
 export async function gitContains(commit){if(!current.commit||!commit)return false;try{await git(['merge-base','--is-ancestor',commit,current.commit]);return true;}catch{return false;}}
 export const gitGameManifest=id=>current.games.get(id)||null;
+export const gitLinkManifest=id=>current.links.get(id)||null;
+export const gitLinksFor=(id,record,kind)=>gitBacked(record)&&record.publication==='published'?linkRows(id,gitLinkManifest(id)?.data,kind):null;
+export async function linksFor(sql,id,record,kind){
+ const rows=gitLinksFor(id,record,kind);
+ if(rows!==null)return rows;
+ return (await sql(kind==='hub'?'SELECT id,url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title':'SELECT id,url,title,kind,thumbnail,created_at FROM knowledge_sources WHERE game_id=$1 ORDER BY created_at DESC',[id])).rows;
+}
 export const gitDocuments=(game,{includeMarkdown=false}={})=>[...(current.documents.get(game)?.values()||[])].map(({sections,blob,markdown,terms,...meta})=>includeMarkdown?{...meta,markdown}:meta);
 export function gitDocument(game,path){const doc=current.documents.get(game)?.get(path);if(!doc)return null;const {sections,blob,terms,...result}=doc;return result;}
 export function gitCategories(game){const counts=new Map();for(const {path} of gitDocuments(game)){const key=path.includes('/')?path.split('/')[0]:'overview';counts.set(key,(counts.get(key)||0)+1);}return [...counts].sort(([a],[b])=>a.localeCompare(b)).map(([category,count])=>({category,count}));}
@@ -42,7 +50,7 @@ export function gitSearch(game,tokens){
 }
 export function parseGitHistory(raw){
  const histories=new Map();let commit=null,time=null;
- for(const line of raw.split('\n')){if(line.startsWith('@@')){[commit,time]=line.slice(2).split(' ');continue;}if(!line.startsWith('games/')||!line.endsWith('.md')||!commit)continue;const entries=histories.get(line)||[];if(entries.at(-1)?.commit!==commit)entries.push({commit,created_at:new Date(Number(time)*1000).toISOString()});histories.set(line,entries);}
+ for(const line of raw.split('\n')){if(line.startsWith('@@')){[commit,time]=line.slice(2).split(' ');continue;}if(!line.startsWith('games/')||!(line.endsWith('.md')||line.endsWith('/links.json'))||!commit)continue;const entries=histories.get(line)||[];if(entries.at(-1)?.commit!==commit)entries.push({commit,created_at:new Date(Number(time)*1000).toISOString()});histories.set(line,entries);}
  return histories;
 }
 export function gitHistory(game,path){const entries=current.histories.get('games/'+game+'/'+path)||[];return entries.map((entry,i)=>({...entry,revision:entries.length-i,kind:'git',summary:'Community knowledge change',provenance:{commit:entry.commit},license:'CC-BY-SA-4.0'}));}
@@ -70,15 +78,18 @@ export async function syncGameManifest(sql,game){
 export async function loadSnapshot(commit,runGit=git){
  const entries=(await runGit(['ls-tree','-r','-z',commit,'games'])).split('\0').filter(Boolean);
  const history=parseGitHistory(await runGit(['log','--first-parent','--diff-merges=first-parent','--no-renames','--format=@@%H %ct','--name-only',commit,'--','games']));
- const next={commit,games:new Map(),documents:new Map(),histories:history};
- const files=[];for(const entry of entries){const [header,path]=entry.split('\t');const [mode,type,blob]=header.split(' '),[,game,...parts]=path.split('/'),relative=parts.join('/');if(mode!=='100644'||type!=='blob'||!gitGameId.test(game)||!(relative==='game.json'||gitDocumentPath.test(relative)))continue;files.push({game,relative,blob,path});}
+ const next={commit,games:new Map(),documents:new Map(),links:new Map(),histories:history};
+ const files=[];for(const entry of entries){const [header,path]=entry.split('\t');const [mode,type,blob]=header.split(' '),[,game,...parts]=path.split('/'),relative=parts.join('/');if(mode!=='100644'||type!=='blob'||!gitGameId.test(game)||!(relative==='game.json'||relative==='links.json'||gitDocumentPath.test(relative)))continue;files.push({game,relative,blob,path});}
  for(let i=0;i<files.length;i+=12)await Promise.all(files.slice(i,i+12).map(async({game,relative,blob,path})=>{
   if(relative==='game.json'){next.games.set(game,parseGameManifest(game,JSON.parse(await runGit(['show',commit+':'+path]))));return;}
+  if(relative==='links.json'){const markdown=await runGit(['show',commit+':'+path]);next.links.set(game,{markdown,data:parseLinks(JSON.parse(markdown))});return;}
   const histories=history.get(path)||[];if(!histories.length)throw Error('Missing document history');const previous=current.documents.get(game)?.get(relative),markdown=previous?.blob===blob?previous.markdown:await runGit(['show',commit+':'+path]);
   const sections=previous?.blob===blob?previous.sections:chunkMarkdown(markdown).map(section=>({...section,search:{body:section.markdown.toLowerCase(),heading:section.heading.toLowerCase(),path:relative}}));
   if(!next.documents.has(game))next.documents.set(game,new Map());next.documents.get(game).set(relative,{path:relative,blob,commit:histories[0].commit,revision:histories.length,updated_at:histories[0].created_at,license:'CC-BY-SA-4.0',markdown,sections,sha256:contentHash(markdown)});
  }));
  for(const [id,docs] of next.documents){if(!next.games.has(id))throw Error('Game Markdown has no game.json: '+id);next.documents.set(id,new Map([...docs].sort(([a],[b])=>a.localeCompare(b))));}
+ for(const id of next.links.keys())if(!next.games.has(id))throw Error('Public links have no game manifest: '+id);
+ for(const path of history.keys())if(path.endsWith('/links.json')&&next.games.has(path.split('/')[1])&&!next.links.has(path.split('/')[1]))throw Error('Keep links.json with empty arrays instead of deleting the manifest.');
  if(!next.games.size)throw Error('Knowledge repository has no game manifests; merge the migration PR first.');return next;
 }
 export async function syncCommunityGit(transaction,{fetchRemote=true}={}){
@@ -94,7 +105,7 @@ export async function syncCommunityGit(transaction,{fetchRemote=true}={}){
   if(verified)await git(['merge-base','--is-ancestor',verified,commit]);
   const candidate=await loadSnapshot(commit);
   // Keep the game lock through hub insertion so concurrent removal tombstones win.
-  for(const game of candidate.games.values())await transaction(sql=>syncGameManifest(sql,game));
+  for(const game of candidate.games.values())await transaction(sql=>syncGameManifest(sql,candidate.links.has(game.id)?{...game,knowledgeHubs:[]}:game));
   await git(['update-ref','refs/bettergaming/validated',commit]);
   current=candidate;knowledgeCache.clear();return commit;
  })().finally(()=>{syncing=null;});return syncing;

@@ -1,3 +1,4 @@
+import {gitLinksFor} from './community-git.mjs';
 import {query,enqueueWithin} from './store.mjs';
 import {transaction,submitLink,visibleTo} from './community.mjs';
 import {recordQueueDelay} from './performance.mjs';
@@ -85,7 +86,7 @@ export async function dispatchChatOutbox(){
 }
 
 // Only expose links in the player's own conversation or their own proposals.
-export async function getSourceStatus(playerId,gameId){
+export async function getSourceStatus(playerId,gameId,record){
  const {rows:[status]}=await query(`SELECT
   ARRAY(SELECT url FROM knowledge_sources WHERE game_id=$2) AS "savedSources",
   ARRAY(SELECT DISTINCT j.payload->>'url' FROM jobs j WHERE j.game_id=$2 AND j.kind='source' AND j.status='review'
@@ -93,5 +94,6 @@ export async function getSourceStatus(playerId,gameId){
     AND m.live_sources @> jsonb_build_array(jsonb_build_object('url',j.payload->>'url'))))) AS "pendingSources",
   EXISTS(SELECT 1 FROM chat_outbox o JOIN messages m ON m.id=o.message_id WHERE o.player_id=$1 AND o.game_id=$2 AND o.status='queued'
     AND jsonb_array_length(m.live_sources)>0) AS "sourcesPending"`,[playerId,gameId]);
- return status;
+ const links=gitLinksFor(gameId,record,'source');
+ return links===null?status:{...status,savedSources:links.map(link=>link.url)};
 }

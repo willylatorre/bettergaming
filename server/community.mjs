@@ -1,4 +1,5 @@
-import {communityGitEnabled,gitBacked,gitDocument,documentFor} from './community-git.mjs';
+import {communityGitEnabled,gitBacked,gitDocument,documentFor,gitLinkManifest,gitLinksFor,linksFor} from './community-git.mjs';
+import {editLinks} from './community-links.mjs';
 import {requestPublication,publicationStatus} from './community-publication.mjs';
 import {replaceDocumentSections} from './document-sections.mjs';
 import {randomUUID} from 'node:crypto';
@@ -37,7 +38,8 @@ export async function submitLink(player,game,input,kind='source',{automatic=fals
  const save=async sql=>{
   const g=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[game])).rows[0];if(!visibleTo(g,player))throw failure('Game not found',404);
   const table=kind==='hub'?'knowledge_hubs':'knowledge_sources';
-  if((await sql('SELECT 1 FROM '+table+' WHERE game_id=$1 AND url=$2',[game,source.url])).rowCount)return {status:'saved',url:source.url};
+  const gitLinks=gitLinksFor(game,g,kind);
+  if(gitLinks!==null?gitLinks.some(link=>link.url===source.url):(await sql('SELECT 1 FROM '+table+' WHERE game_id=$1 AND url=$2',[game,source.url])).rowCount)return {status:'saved',url:source.url};
   if(needsReview(g)){
    const existing=(await sql("SELECT id FROM jobs WHERE game_id=$1 AND kind=$2 AND status='review' AND payload->>'url'=$3",[game,kind,source.url])).rows[0];
    if(existing)return {id:existing.id,status:'review',url:source.url};
@@ -58,7 +60,7 @@ export async function requestHubRemoval(player,game,hubId){
  return transaction(async sql=>{
   const g=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[game])).rows[0];
   if(!visibleTo(g,player)||g.publication!=='published')throw failure('Game not found',404);
-  const hub=(await sql('SELECT id,url,title FROM knowledge_hubs WHERE game_id=$1 AND id=$2',[game,hubId])).rows[0];
+  const hub=(await linksFor(sql,game,g,'hub')).find(link=>link.id===hubId);
   if(!hub)throw failure('KnowledgeHub link not found',404);
   if(needsReview(g)){
    const existing=(await sql("SELECT id FROM jobs WHERE game_id=$1 AND kind='hub' AND status='review' AND payload->>'operation'='remove' AND payload->>'hubId'=$2",[game,hubId])).rows[0];
@@ -138,6 +140,17 @@ export async function reviewContribution(id,reviewer,action,{licenseVerified=fal
    }
    else if(job.kind==='game'&&communityGitEnabled())return requestPublication(sql,{id,kind:'game',game:job.game_id,path:'game.json',markdown:JSON.stringify({title:job.payload.title,genre:job.payload.genre,description:job.payload.description},null,2)+'\n',before:null,reviewer});
    else if(job.kind==='game')await sql("UPDATE games SET publication='published',owner_id=NULL WHERE id=$1 AND publication='pending'",[job.game_id]);
+   else if(communityGitEnabled()&&['hub','source'].includes(job.kind)){
+    await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[job.game_id]);
+    if((await sql("SELECT 1 FROM community_publications WHERE game_id=$1 AND path='links.json' AND status IN ('queued','retry') LIMIT 1",[job.game_id])).rowCount)throw failure('Another link publication is in progress; try again after synchronization.');
+    const manifest=gitLinkManifest(job.game_id);
+    if(!manifest){
+     const old=(await sql('SELECT EXISTS(SELECT 1 FROM knowledge_hubs WHERE game_id=$1 UNION ALL SELECT 1 FROM knowledge_sources WHERE game_id=$1) AS present',[job.game_id])).rows[0];
+     if(old?.present)throw failure('Reconcile this game’s existing public links into links.json before approving new bookmarks.');
+    }
+    let markdown;try{markdown=editLinks(manifest?.data,job.kind,job.payload);}catch(error){throw failure(error.message);}
+    return requestPublication(sql,{id,kind:'job',game:job.game_id,path:'links.json',markdown,before:manifest?.markdown??null,reviewer});
+   }
    else if(job.kind==='hub'&&job.payload.operation==='remove')await removeHub(sql,reviewer,job.game_id,job.payload);
    else await mergeLink(sql,job.player_id,job.game_id,job.kind,job.payload);
   }else if(job.kind==='game'){

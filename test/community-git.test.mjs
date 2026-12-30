@@ -14,16 +14,18 @@ test('local Git snapshot preserves exact Markdown, independent revision history,
   await git(['init','-q']);await git(['config','user.email','fixture@example.test']);await git(['config','user.name','Fixture']);
   const game=join(dir,'games','demo');await mkdir(game,{recursive:true});await writeFile(join(game,'game.json'),JSON.stringify({title:'Demo',genre:'RPG',description:'Fixture'}));
   const first='# Guide\nOld\n',second='# Guide\n## Secret boss\nFind the crystal.\n';await writeFile(join(game,'index.md'),first);await git(['add','.']);await git(['commit','-qm','Initial']);
-  const old=(await git(['rev-parse','HEAD'])).trim();await writeFile(join(game,'index.md'),second);await git(['commit','-qam','Update']);const head=(await git(['rev-parse','HEAD'])).trim();
+  const old=(await git(['rev-parse','HEAD'])).trim();await writeFile(join(game,'links.json'),JSON.stringify({version:1,knowledgeHubs:[],sources:[{url:'https://example.org/guide',title:'Guide',kind:'web'}]}));await git(['add','games/demo/links.json']);await writeFile(join(game,'index.md'),second);await git(['commit','-qam','Update']);const head=(await git(['rev-parse','HEAD'])).trim();
   const snapshot=await loadSnapshot(head,git),doc=snapshot.documents.get('demo').get('index.md');assert.equal(doc.markdown,second);assert.equal(doc.revision,2);assert.equal(doc.sha256,contentHash(second));assert.ok(doc.sections.some(s=>s.heading==='Guide > Secret boss'));assert.equal(snapshot.histories.get('games/demo/index.md')[1].commit,old);
-  assert.equal((await loadSnapshot(old,git)).documents.get('demo').get('index.md').markdown,first);
+  assert.equal(snapshot.links.get('demo').data.sources[0].title,'Guide');assert.equal(snapshot.links.get('demo').data.knowledgeHubs.length,0);
+  const previous=await loadSnapshot(old,git);assert.equal(previous.documents.get('demo').get('index.md').markdown,first);assert.equal(previous.links.has('demo'),false);
+  await git(['rm','games/demo/links.json']);await git(['commit','-qm','Remove manifest']);await assert.rejects(loadSnapshot((await git(['rev-parse','HEAD'])).trim(),git),/Keep links.json/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 const sha=c=>c.repeat(40),base=sha('a'),head=sha('b'),blob=sha('c'),oldBlob=sha('d');
 const id='00000000-0000-4000-8000-000000000001',branch='bettergaming-'+id,target='games/demo/guide.md',before='# Old\n',after='# New\n';
 const settings={repo:'willylatorre/bettergaming-knowledge',base:'main',token:'fixture'};
 const row={id,kind:'job',game_id:'demo',path:'guide.md',base_hash:contentHash(before),markdown:after,reviewer_id:'private-id',raw_transcript:'do not send'};
-function fixture(){let baseSha=base,branchSha=null,pr=null,race=false;const writes=[];const f=(markdown,sha)=>({type:'file',encoding:'base64',content:Buffer.from(markdown).toString('base64'),sha});const api=async(method,path,data)=>{
+function fixture({target='games/demo/guide.md',before='# Old\n',after='# New\n'}={}){let baseSha=base,branchSha=null,pr=null,race=false;const writes=[];const f=(markdown,sha)=>({type:'file',encoding:'base64',content:Buffer.from(markdown).toString('base64'),sha});const api=async(method,path,data)=>{
  if(method!=='GET')writes.push({method,path,data});if(path==='')return {private:false};if(path.startsWith('/pulls?'))return pr?[pr]:[];if(path==='/pulls/7')return pr;
  if(path==='/git/ref/heads/main')return {object:{sha:baseSha}};if(path==='/git/ref/heads/'+branch)return branchSha?{object:{sha:branchSha}}:null;
  if(path==='/git/refs'&&method==='POST'){branchSha=data.sha;return {};}
@@ -50,4 +52,15 @@ test('public manifest defaults validate URLs and seed only visible community gam
  assert.match(calls[0].sql,/games.scope='community' AND games.publication='published'/);assert.match(calls[0].sql,/WHEN games.logo='' THEN EXCLUDED.logo ELSE games.logo/);
  assert.match(calls[1].sql,/NOT EXISTS\(SELECT 1 FROM knowledge_hub_removals/);assert.match(calls[1].sql,/ON CONFLICT DO NOTHING/);
  calls.length=0;await syncGameManifest(async(sql,params)=>{calls.push({sql,params});return {rowCount:0};},game);assert.equal(calls.length,1,'local game collision must not seed links');
+});
+
+test('approved bookmark uses the same exact-file public PR and conflict protections',async()=>{
+ const before=JSON.stringify({version:1,knowledgeHubs:[],sources:[]}),after=JSON.stringify({version:1,knowledgeHubs:[{url:'https://example.org/wiki',title:'Wiki'}],sources:[]});
+ const f=fixture({target:'games/demo/links.json',before,after});
+ const updated={...row,path:'links.json',base_hash:contentHash(before),markdown:after};
+ const result=await publishApproved(updated,settings,f.api);
+ assert.equal(result.pr_number,7);
+ assert.equal(f.writes[1].path,'/contents/games/demo/links.json');
+ assert.equal(Buffer.from(f.writes[1].data.content,'base64').toString(),after);
+ assert.doesNotMatch(JSON.stringify(f.writes),/private-id|do not send/);
 });
