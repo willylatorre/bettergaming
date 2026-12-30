@@ -5,7 +5,7 @@ import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
 import { z } from 'zod';
 import { query,init,memory,enqueue,ensurePlayerGame } from './store.mjs';
-import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled } from './auth.mjs';
+import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
 import { config,chat,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
@@ -48,7 +48,7 @@ const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname,method=req.method;
  const bucket=networkBucket(path,method);
  if(bucket)await enforceRate(bucket,clientAddress(req));
- if(path==='/api/public/auth-config'&&method==='GET')return json(res,200,{googleEnabled});
+ if(path==='/api/public/auth-config'&&method==='GET')return json(res,200,{googleEnabled,nativeEmailEnabled});
  if(path==='/health'){return json(res,200,{ok:true});}
  if(path==='/mcp')return mcpNodeHandler(req,res);
  if(path.startsWith('/api/auth/')||path.startsWith('/.well-known/')){
