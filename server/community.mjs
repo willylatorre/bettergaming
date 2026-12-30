@@ -1,4 +1,5 @@
 import {communityGitEnabled,gitBacked,gitDocument,documentFor,gitLinkManifest,gitLinksFor,linksFor} from './community-git.mjs';
+import {gameIdentity,gameSlug,matchingCommunityGame} from './game-identity.mjs';
 import {editLinks} from './community-links.mjs';
 import {requestPublication,publicationStatus} from './community-publication.mjs';
 import {replaceDocumentSections} from './document-sections.mjs';
@@ -21,13 +22,35 @@ export async function getVisibleGame(id,player,sql=query){return (await sql('SEL
 export async function getVisibleGameWithMembership(id,player,sql=query){return (await sql('SELECT g.*,EXISTS(SELECT 1 FROM player_games pg WHERE pg.player_id=$1 AND pg.game_id=g.id) AS in_library FROM games g WHERE g.id=$2 AND '+visibleGames,[player,id])).rows[0];}
 export async function transaction(fn){const c=await db.connect(),sql=(...args)=>measureQuery(()=>c.query(...args));try{await sql('BEGIN');const result=await fn(sql);await sql('COMMIT');return result;}catch(e){await sql('ROLLBACK');throw e;}finally{c.release();}}
 const failure=(msg,status=409)=>Object.assign(Error(msg),{status});
-export async function createGame(player,input){
- return transaction(async sql=>{
-  const id=input.id.slice(0,60)+'-'+randomUUID().slice(0,8),pending=input.scope==='community';
-  await sql('INSERT INTO games(id,title,genre,description,scope,publication,owner_id,logo,release_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[id,input.title,input.genre,input.description,input.scope,pending?'pending':'published',player,input.logo||'',input.releaseDate||null]);
-  await sql('INSERT INTO player_games(player_id,game_id) VALUES($1,$2)',[player,id]);
-  if(pending)await insertReview(sql,player,id,'game',{title:input.title,genre:input.genre,description:input.description},{before:'',markdown:'# '+input.title+'\n\n'+input.description+'\n\nGenre: '+input.genre,summary:'Add a new community game'});
-  return {id,status:pending?'review':'published'};
+// Serialize community creation and promotion to prevent competing submissions
+// for the same title. Pending games belonging to others are never exposed.
+async function assertUniqueCommunityGame(sql,title,excluding=null){
+ if(!gameIdentity(title))throw failure('Enter a game title containing letters or numbers.',400);
+ await sql('SELECT pg_advisory_xact_lock(738264123)');
+ const games=(await sql("SELECT id,title,scope,publication FROM games WHERE scope='community' AND publication IN ('published','pending')")).rows;
+ const existing=matchingCommunityGame(games.filter(g=>g.id!==excluding),title);
+ if(existing)throw failure(existing.publication==='published'?'This game is already in the community catalog. Add it to your library instead.':'A community submission for this game is already awaiting review.');
+}
+async function createGameWithin(sql,player,input){
+ const pending=input.scope==='community';
+ if(pending)await assertUniqueCommunityGame(sql,input.title);
+ const id=input.id.slice(0,60)+'-'+randomUUID().slice(0,8);
+ await sql('INSERT INTO games(id,title,genre,description,scope,publication,owner_id,logo,release_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[id,input.title,input.genre,input.description,input.scope,pending?'pending':'published',player,input.logo||'',input.releaseDate||null]);
+ await sql('INSERT INTO player_games(player_id,game_id) VALUES($1,$2)',[player,id]);
+ if(pending)await insertReview(sql,player,id,'game',{title:input.title,genre:input.genre,description:input.description,...(input.releaseDate?{releaseDate:input.releaseDate}:{})},{before:'',markdown:'# '+input.title+'\n\n'+input.description+'\n\nGenre: '+input.genre+(input.releaseDate?'\nRelease date: '+input.releaseDate:''),summary:input.promoted?'Submit a local game to the community':'Add a new community game'});
+ return {id,status:pending?'review':'published'};
+}
+export async function createGame(player,input,runTransaction=transaction){
+ return runTransaction(sql=>createGameWithin(sql,player,input));
+}
+export async function promoteLocalGame(player,id,input,runTransaction=transaction){
+ if(input.confirm!==true)throw failure('Confirm the public game metadata before submitting.',400);
+ return runTransaction(async sql=>{
+  const local=(await sql("SELECT id,title FROM games WHERE id=$1 AND owner_id=$2 AND scope='local' AND publication='published' FOR UPDATE",[id,player])).rows[0];
+  if(!local)throw failure('Game not found',404);
+  // Create a separate pending game. Never change the source scope or copy
+  // any private documents, messages, progress, memory, source links or logo.
+  return createGameWithin(sql,player,{id:gameSlug(local.title),title:local.title,genre:input.genre,description:input.description,releaseDate:input.releaseDate,scope:'community',promoted:true});
  });
 }
 async function insertReview(sql,player,game,kind,payload,result){
@@ -128,6 +151,7 @@ export async function reviewContribution(id,reviewer,action,{licenseVerified=fal
 
   if(action==='approve'){
    if(job.kind!=='game'&&job.publication!=='published')throw failure('Approve the game first.');
+   if(job.kind==='game')await assertUniqueCommunityGame(sql,job.payload.title,job.game_id);
    if(job.kind==='ingestion'){
     if(licenseVerified&&job.payload.licenseGranted!==true)throw failure('The contributor has not granted a guide license.',400);
     if(communityGitEnabled()){
