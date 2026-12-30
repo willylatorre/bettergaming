@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { db, query } from './store.mjs';
+import {query} from './store.mjs';
+import {transaction} from './community.mjs';
 
 const failure = (message, status, code) => Object.assign(Error(message), { status, code });
 
@@ -48,8 +49,9 @@ export async function ensureOwnerEntitlement(playerId) {
 
 export async function getEntitlement(player) {
  if (!entitlementsEnforced()) return null;
- await ensureEntitlement(player.id, player.admin ? 'complimentary' : 'trial');
- return (await query('SELECT * FROM entitlements WHERE player_id=$1', [player.id])).rows[0];
+ const read=async()=>(await query('SELECT * FROM entitlements WHERE player_id=$1',[player.id])).rows[0];
+ const existing=await read();if(existing)return existing;
+ await ensureEntitlement(player.id,player.admin?'complimentary':'trial');return read();
 }
 
 export async function entitlementStatus(player) {
@@ -65,26 +67,22 @@ export async function requireEntitlement(player, feature = 'chat') {
 // Admission consumes usage permanently. There is no refund/release path:
 // BetterGaming pays for provider inference even when a request fails, times out,
 // is aborted, or the client disconnects.
-export async function reserveChat(player, gameId, requestId = randomUUID()) {
- if (!entitlementsEnforced()) return null;
- const client = await db.connect();
- try {
-  await client.query('BEGIN');
-  await client.query('INSERT INTO entitlements(player_id,plan) VALUES($1,$2) ON CONFLICT(player_id) DO NOTHING', [player.id, player.admin ? 'complimentary' : 'trial']);
-  const entitlement = (await client.query('SELECT * FROM entitlements WHERE player_id=$1 FOR UPDATE', [player.id])).rows[0];
-  requireActiveEntitlement(entitlement, 'chat');
-  const id = requestId || randomUUID();
-  if ((await client.query('SELECT 1 FROM chat_usage WHERE id=$1', [id])).rowCount) {
-   throw failure('This request has already been submitted.', 409, 'duplicate_request');
+export async function reserveChat(player, gameId, requestId=randomUUID(),{run=transaction,env=process.env}={}) {
+ if(!entitlementsEnforced(env))return null;
+ return run(async sql=>{
+  const lock=async()=>(await sql('SELECT * FROM entitlements WHERE player_id=$1 FOR UPDATE',[player.id])).rows[0];
+  let entitlement=await lock();
+  if(!entitlement){
+   await sql('INSERT INTO entitlements(player_id,plan) VALUES($1,$2) ON CONFLICT(player_id) DO NOTHING',[player.id,player.admin?'complimentary':'trial']);
+   entitlement=await lock();
   }
-  await client.query('INSERT INTO chat_usage(id,player_id,game_id) VALUES($1,$2,$3)', [id, player.id, gameId]);
-  await client.query('UPDATE entitlements SET messages_used=messages_used+1,updated_at=now() WHERE player_id=$1', [player.id]);
-  await client.query('COMMIT');
+  requireActiveEntitlement(entitlement,'chat');
+  const id=requestId||randomUUID();
+  const result=await sql(`WITH consumed AS (
+   INSERT INTO chat_usage(id,player_id,game_id) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING RETURNING id
+  ) UPDATE entitlements SET messages_used=messages_used+1,updated_at=now()
+    WHERE player_id=$2 AND EXISTS(SELECT 1 FROM consumed) RETURNING player_id`,[id,player.id,gameId]);
+  if(!result.rowCount)throw failure('This request has already been submitted.',409,'duplicate_request');
   return id;
- } catch (error) {
-  await client.query('ROLLBACK');
-  throw error;
- } finally {
-  client.release();
- }
+ });
 }
