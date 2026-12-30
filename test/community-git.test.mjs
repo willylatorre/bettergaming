@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {execFile} from 'node:child_process';
-import {loadSnapshot,contentHash,parseGameManifest,syncGameManifest} from '../server/community-git.mjs';
+import {loadSnapshot,contentHash,parseGameManifest,syncGameManifest,syncCommunityGit,communityGitRepo} from '../server/community-git.mjs';
 import {publishApproved} from '../server/community-publication.mjs';
 const exec=promisify(execFile);
 test('local Git snapshot preserves exact Markdown, independent revision history, and section indexing',async()=>{
@@ -63,4 +63,64 @@ test('approved bookmark uses the same exact-file public PR and conflict protecti
  assert.equal(f.writes[1].path,'/contents/games/demo/links.json');
  assert.equal(Buffer.from(f.writes[1].data.content,'base64').toString(),after);
  assert.doesNotMatch(JSON.stringify(f.writes),/private-id|do not send/);
+});
+
+test('chat uses synchronized Git hubs, treats removal as authoritative, and scopes legacy/private fallback',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'bg-chat-hubs-'));
+ const checkout=join(root,'checkout');await mkdir(checkout);
+ const restore={};
+ for(const [key,value] of Object.entries({KNOWLEDGE_GIT_ENABLED:'true',KNOWLEDGE_GIT_DIR:root,BRAVE_SEARCH_API_KEY:'fixture',MEMORY_VECTOR_ENABLED:'false'})){
+  restore[key]=process.env[key];process.env[key]=value;
+ }
+ t.after(async()=>{for(const [key,value] of Object.entries(restore)){if(value===undefined)delete process.env[key];else process.env[key]=value;}await rm(root,{recursive:true,force:true});});
+ const git=async args=>(await exec('git',args,{cwd:checkout})).stdout;
+ await git(['init','-q']);await git(['config','user.email','fixture@example.test']);await git(['config','user.name','Fixture']);await git(['remote','add','origin','https://github.com/'+communityGitRepo+'.git']);
+ const directory=join(checkout,'games','demo');await mkdir(directory,{recursive:true});
+ await writeFile(join(directory,'game.json'),JSON.stringify({title:'Demo',genre:'RPG',description:'Fixture'}));
+ const approved=Array.from({length:12},(_,i)=>({url:'https://approved'+i+'.example.org/game',title:'Approved '+i}));
+ const legacy=[{url:'https://legacy.example.org/game',title:'Legacy'}];
+ async function sync(hubs){
+  if(hubs!==null)await writeFile(join(directory,'links.json'),JSON.stringify({version:1,knowledgeHubs:hubs,sources:[]}));
+  await git(['add','.']);await git(['commit','-qm','Sync fixture']);
+  await git(['update-ref','refs/remotes/origin/main',(await git(['rev-parse','HEAD'])).trim()]);
+  await syncCommunityGit(fn=>fn(async()=>({rowCount:1})),{fetchRemote:false});
+ }
+ const {loadChatContext}=await import('../server/memory-items.mjs');
+ const {chat}=await import('../server/model.mjs');
+ const {OpenRouter,HTTPClient}=await import('@openrouter/sdk');
+ const {McpServer}=await import('@modelcontextprotocol/sdk/server/mcp.js');
+ const {z}=await import('zod');
+ let searches=[],expected=[];
+ t.mock.method(globalThis,'fetch',async url=>{
+  const target=new URL(url);assert.equal(target.origin,'https://api.search.brave.com');searches.push(target.searchParams.get('q'));
+  const source=expected[0]?.url||'https://broad.example.org/game';
+  return Response.json({web:{results:[{url:source+'/boss',title:'Boss guide',description:'A useful actual provider excerpt about the boss.'}]}});
+ });
+ async function verify({scope='community',publication='published',hubs}){
+  expected=hubs;searches=[];let reads=0;
+  const context=await loadChatContext('player','demo','Find a boss guide',async(statement,args)=>{
+   reads++;assert.equal(args[0],'player');assert.equal(args[1],'demo');
+   return {rows:[{scope,publication,progress:'',history:[{role:'user',content:'Find a boss guide'}],items:[],hubs:legacy}]};
+  });
+  assert.equal(reads,1);assert.deepEqual(context.hubs,hubs);
+  const server=new McpServer({name:'fixture',version:'1'});
+  server.registerTool('search_knowledge',{inputSchema:{game:z.string(),query:z.string()}},async()=>({content:[]}));
+  let turn=0;
+  const router=new OpenRouter({apiKey:'fixture',retryConfig:{strategy:'none'},httpClient:new HTTPClient({fetcher:async()=>{
+   const call=++turn===1,final='A sourced answer.';
+   const item=call?{type:'function_call',id:'fc_1',call_id:'call_1',name:'search_live',arguments:'{"query":"boss guide","kind":"web"}',status:'completed'}:{type:'message',id:'msg_1',role:'assistant',status:'completed',content:[{type:'output_text',text:final,annotations:[]}]};
+   const response={id:'resp_'+turn,object:'response',created_at:1,completed_at:2,status:'completed',error:null,incomplete_details:null,instructions:null,model:'vendor/test',output:[item],metadata:{},max_output_tokens:3500,parallel_tool_calls:true,temperature:null,top_p:null,frequency_penalty:null,presence_penalty:null,tool_choice:'auto',tools:[],usage:{input_tokens:10,input_tokens_details:{cached_tokens:0},output_tokens:5,output_tokens_details:{reasoning_tokens:0},total_tokens:15,cost:0}};
+   const events=[{type:'response.created',response:{...response,status:'in_progress',output:[]}},{type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress'}},...(!call?[{type:'response.output_text.delta',item_id:'msg_1',output_index:0,content_index:0,delta:final,logprobs:[]}]:[]),{type:'response.output_item.done',output_index:0,item},{type:'response.completed',response}];
+   return new Response(events.map((event,i)=>'data: '+JSON.stringify({...event,sequence_number:i})+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  }})});
+  const answer=await chat({c:{chat:'vendor/test',key:'fixture'},game:'demo',playerId:'player',...context,emit:()=>{},router,knowledgeServer:server});
+  assert.equal(turn,2);assert.equal(searches.length,1);assert.equal(answer.liveSources.length,1);
+  if(hubs.length)assert.ok(searches[0].includes('site:'+new URL(hubs[0].url).hostname));
+  else assert.doesNotMatch(searches[0],/site:/);
+  if(hubs!==legacy)assert.doesNotMatch(searches[0],/legacy\.example\.org/);
+ }
+ await sync(null);await verify({hubs:legacy});
+ await sync(approved);await verify({hubs:approved.slice(0,10)});
+ await verify({scope:'local',hubs:legacy});await verify({publication:'pending',hubs:legacy});
+ await sync([]);await verify({hubs:[]});
 });
