@@ -1,7 +1,8 @@
 // Server-side YouTube transcript extraction. Callers must enforce admin-only access.
 // Uses yt-dlp for captions/audio and ffmpeg for audio compression; audio fallback
 // transcribes with OpenRouter using the shared OPENROUTER_API_KEY.
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,41 +82,34 @@ export function splitForIngestion(text, limit = 110000) {
 const ytDlp = () => process.env.YT_DLP_PATH || 'yt-dlp';
 const ffmpeg = () => process.env.FFMPEG_PATH || 'ffmpeg';
 
-function hasCommand(cmd) {
-  const result = spawnSync(cmd, ['--version'], { stdio: 'ignore', timeout: 10000 });
-  return !result.error && result.status === 0;
+const exec=promisify(execFile);
+const ytArgs=['--js-runtimes','node','--no-playlist'];
+function ytError(message,status=502,code='YOUTUBE_EXTRACTION_FAILED'){return Object.assign(Error(message),{status,code});}
+async function hasCommand(cmd,args=['--version']) {
+  try { await exec(cmd,args,{timeout:10000,maxBuffer:1024*1024});return true; } catch {return false;}
 }
-
-function run(cmd, args, { timeout = 90000 } = {}) {
-  const result = spawnSync(cmd, args, { encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
-  if (result.error) {
-    if (result.error.code === 'ENOENT') throw Object.assign(Error(`${cmd} is not installed on this server.`), { status: 503, code: 'DEPENDENCY_MISSING' });
-    if (result.error.code === 'ETIMEDOUT') throw Object.assign(Error(`${cmd} timed out.`), { status: 504 });
-    throw Object.assign(Error(`${cmd} failed: ${result.error.message}`), { status: 502 });
+async function run(cmd,args,{timeout=90000}={}) {
+  try {const {stdout}=await exec(cmd,args,{encoding:'utf8',timeout,maxBuffer:8*1024*1024});return stdout.trim();}
+  catch(error){
+    if(error.code==='ENOENT')throw ytError('A required extraction tool is not installed on the server.',503,'DEPENDENCY_MISSING');
+    if(error.killed||error.code==='ETIMEDOUT')throw ytError('The extraction tool timed out. Try a shorter video or paste notes.',504);
+    const output=String(error.stderr||'');
+    if(/sign in|not a bot|age.restrict|private video|members.only/i.test(output))throw ytError('YouTube requires sign-in or restricts access to this video. Use an authorized transcript or notes instead.',502,'YOUTUBE_ACCESS_RESTRICTED');
+    if(/429|too many requests/i.test(output))throw ytError('YouTube is rate limiting the server. Try later or provide a transcript.',502,'YOUTUBE_RATE_LIMIT');
+    throw ytError(cmd===ffmpeg()?'Audio compression failed. Try a transcript instead.':'YouTube could not retrieve this video or its captions. Check that it is publicly accessible.');
   }
-  if (result.status !== 0) {
-    const detail = (result.stderr || result.stdout || '').trim().split('\n').slice(-4).join('\n');
-    throw Object.assign(Error(`${cmd} failed (${result.status})${detail ? ': ' + detail : ''}`), { status: 502 });
-  }
-  return (result.stdout || '').trim();
 }
-
-function googleVideoTitle(url, maxDuration) {
-  try {
-    const out = spawnSync(ytDlp(), ['--skip-download', '--no-playlist', '--no-warnings', '--match-filter', `duration <= ${maxDuration}`, '--print', '%(title)s', url], { encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 });
-    return out.status === 0 ? (out.stdout || '').trim().split('\n')[0] : '';
-  } catch { return ''; }
+async function googleVideoTitle(url,maxDuration){
+  try{return (await run(ytDlp(),[...ytArgs,'--skip-download','--no-warnings','--match-filter',`duration <= ${maxDuration}`,'--print','%(title)s',url],{timeout:30000})).split('\n')[0];}catch{return '';}
 }
-
-function extractCaptions(url, workDir, lang, maxDuration) {
-  run(ytDlp(), [
-    '--skip-download', '--no-warnings', '--no-playlist',
-    '--match-filter', `duration <= ${maxDuration}`,
-    '--write-subs', '--write-auto-subs',
-    '--sub-langs', `${lang}.*,${lang}`,
-    '--sub-format', 'vtt/srt/best', '--convert-subs', 'vtt',
-    '-o', join(workDir, '%(id)s.%(ext)s'), url,
-  ], { timeout: 90000 });
+async function extractCaptions(url,workDir,lang,maxDuration) {
+  await run(ytDlp(),[
+    ...ytArgs,'--skip-download','--no-warnings',
+    '--match-filter',`duration <= ${maxDuration}`,
+    '--write-subs','--write-auto-subs','--sub-langs',`${lang}.*,${lang}`,
+    '--sub-format','vtt/srt/best','--convert-subs','vtt',
+    '-o',join(workDir,'%(id)s.%(ext)s'),url
+  ]);
   const files = readdirSync(workDir).filter(f => /\.(vtt|srt)$/i.test(f));
   if (!files.length) return null;
   const preferred = files.find(f => new RegExp(`\\.${lang}\\.(vtt|srt)$`, 'i').test(f)) || files[0];
@@ -149,17 +143,17 @@ export async function transcribeWithOpenRouter(buffer, format = 'mp3', { languag
   } catch (error) {
     throw Object.assign(Error(`OpenRouter transcription request failed: ${error.message}`), { status: 504 });
   }
-  if (!response.ok) throw Object.assign(Error(`OpenRouter transcription returned ${response.status}: ${(await response.text()).slice(0, 200)}`), { status: 502 });
+  if (!response.ok) throw ytError(`OpenRouter transcription failed (HTTP ${response.status}). Check the configured speech-to-text model and server key.`);
   const data = await response.json();
-  if (typeof data.text !== 'string') throw Object.assign(Error('OpenRouter transcription returned no text.'), { status: 502 });
+  if (typeof data.text !== 'string' || !data.text.trim()) throw Object.assign(Error('OpenRouter transcription returned no text.'), { status: 502 });
   return data;
 }
 
-async function transcribeAudio(url, workDir, maxDuration, lang) {
+async function transcribeAudio(url, workDir, maxDuration, lang, fetchImpl) {
   if (!process.env.OPENROUTER_API_KEY) throw Object.assign(Error('No captions found, and OPENROUTER_API_KEY is not configured on the server for audio transcription.'), { status: 503 });
-  if (!hasCommand(ffmpeg())) throw Object.assign(Error('ffmpeg is not installed on this server.'), { status: 503, code: 'DEPENDENCY_MISSING' });
-  run(ytDlp(), [
-    '--no-warnings', '--no-playlist',
+  if (!(await hasCommand(ffmpeg(), ['-version']))) throw Object.assign(Error('ffmpeg is not installed on this server.'), { status: 503, code: 'DEPENDENCY_MISSING' });
+  await run(ytDlp(), [
+    ...ytArgs,'--no-warnings',
     '--match-filter', `duration <= ${maxDuration}`,
     '--max-filesize', '150M',
     '-f', 'bestaudio/best', '-o', join(workDir, 'audio.%(ext)s'), url,
@@ -167,45 +161,46 @@ async function transcribeAudio(url, workDir, maxDuration, lang) {
   const downloaded = readdirSync(workDir).find(f => f.startsWith('audio.'));
   if (!downloaded) throw Object.assign(Error('YouTube did not provide an audio file (video may be too long or unavailable).'), { status: 422 });
   const compressed = join(workDir, 'audio-16k.mp3');
-  run(ffmpeg(), ['-y', '-loglevel', 'error', '-i', join(workDir, downloaded), '-ac', '1', '-ar', '16000', '-b:a', '32k', compressed], { timeout: 120000 });
+  await run(ffmpeg(), ['-y', '-loglevel', 'error', '-i', join(workDir, downloaded), '-ac', '1', '-ar', '16000', '-b:a', '32k', compressed], { timeout: 120000 });
   const chunks = [];
   // Keep each raw chunk well below the OpenRouter request limit (base64 adds ~33%).
   if (statSync(compressed).size > 12 * 1024 * 1024) {
-    run(ffmpeg(), ['-y', '-loglevel', 'error', '-i', compressed, '-f', 'segment', '-segment_time', '1800', '-reset_timestamps', '1', '-c', 'copy', join(workDir, 'chunk-%03d.mp3')], { timeout: 120000 });
+    await run(ffmpeg(), ['-y', '-loglevel', 'error', '-i', compressed, '-f', 'segment', '-segment_time', '1800', '-reset_timestamps', '1', '-c', 'copy', join(workDir, 'chunk-%03d.mp3')], { timeout: 120000 });
     for (const f of readdirSync(workDir).filter(f => /^chunk-\d+\.mp3$/.test(f)).sort()) chunks.push(join(workDir, f));
   } else chunks.push(compressed);
   const parts = [];
   for (const chunk of chunks) {
-    const data = await transcribeWithOpenRouter(readFileSync(chunk), 'mp3', { language: lang });
+    const data = await transcribeWithOpenRouter(readFileSync(chunk), 'mp3', { language: lang, fetchImpl });
     parts.push(data.text.trim());
   }
   return { text: parts.filter(Boolean).join('\n\n'), file: compressed, auto: false };
 }
 
-export async function extractYouTube(inputUrl, { lang = 'en', audio = false, title = '', maxDuration = 7200, maxChars = Infinity } = {}) {
+export async function extractYouTube(inputUrl, { lang = 'en', audio = false, title = '', maxDuration = 7200, maxChars = Infinity, fetchImpl = fetch } = {}) {
   const { id, url } = parseYouTubeUrl(inputUrl);
-  if (!hasCommand(ytDlp())) throw Object.assign(Error('YouTube extraction is unavailable: yt-dlp is not installed on this server.'), { status: 503, code: 'DEPENDENCY_MISSING' });
+  if (!(await hasCommand(ytDlp()))) throw Object.assign(Error('YouTube extraction is unavailable: yt-dlp is not installed on this server.'), { status: 503, code: 'DEPENDENCY_MISSING' });
   const workDir = mkdtempSync(join(tmpdir(), 'bg-youtube-'));
   try {
-    let result = null;
+    let result = null, captionError = null;
     let method = 'YouTube captions';
     if (!audio) {
-      try { result = extractCaptions(url, workDir, lang, maxDuration); } catch (error) { if (error.code === 'DEPENDENCY_MISSING') throw error; console.warn('YouTube captions issue:', error.message.split('\n')[0]); }
+      try { result = await extractCaptions(url, workDir, lang, maxDuration); if(!result?.text?.trim())result=null; } catch (error) { if (['DEPENDENCY_MISSING','YOUTUBE_ACCESS_RESTRICTED','YOUTUBE_RATE_LIMIT'].includes(error.code)) throw error; captionError=error.message; console.warn('YouTube captions issue:', error.code||'extraction failed'); }
     }
     if (!result) {
       if (!audio) console.warn('No YouTube captions found; falling back to audio transcription.');
-      try { result = await transcribeAudio(url, workDir, maxDuration, lang); method = 'Audio transcription'; }
+      try { result = await transcribeAudio(url, workDir, maxDuration, lang, fetchImpl); method = 'Audio transcription'; }
       catch (error) {
-        if (!audio) error.message = `No captions were available and audio fallback failed: ${error.message}`;
+        if (!audio) error.message = `${captionError||'No usable captions were available.'} Audio fallback: ${error.message}`;
         throw error;
       }
     }
-    const videoTitle = title || googleVideoTitle(url, maxDuration) || id;
+    const videoTitle = title || await googleVideoTitle(url, maxDuration) || id;
     const note = result.auto ? 'YouTube automatic captions may contain errors; verify names and numbers against the video.' : '';
     const methodLabel = method === 'YouTube captions'
       ? `YouTube captions (${result.auto ? 'automatic' : 'manual/provided'}, language: ${lang})`
       : `Audio transcription (OpenRouter ${openRouterTranscriptionModel()})`;
     const fullText = cleanCaptions(result.text) || result.text.trim();
+    if(!fullText)throw ytError('Extraction returned no speech. Provide an authorized transcript or notes.',422);
     const truncated = fullText.length > maxChars;
     const text = truncated ? fullText.slice(0, maxChars) : fullText;
     return {

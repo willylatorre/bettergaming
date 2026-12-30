@@ -12,7 +12,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
  const {enforceRate,reserveChatLease,releaseChatLease,cleanRateLimits}=await import('../server/rate-limits.mjs');
  const {createKnowledgeServer}=await import('../server/knowledge.mjs');
- const {applyMemoryExtraction,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,listMemoryItems,storedMemoryContext}=await import('../server/memory-items.mjs');
+ const {applyMemoryExtraction,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,listMemoryItems,storedMemoryContext,clearPlayerMemory,contextualChatHistory}=await import('../server/memory-items.mjs');
  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
  const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
  const admin=randomUUID(),alice=randomUUID(),bob=randomUUID();
@@ -208,6 +208,26 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   const deleted=await deleteManualMemoryItem(alice,local.id,editedItem.id);
   assert.equal(deleted.items.find(item=>item.id===editedItem.id).status,'superseded');
   assert.ok(!(await storedMemoryContext(alice,local.id)).items.some(item=>item.content==='Use Rain and Fina'));
+
+  // Clear is a per-player/game reset, preserving visible chat and history.
+  await query('INSERT INTO player_games(player_id,game_id) VALUES($1,$2),($3,$2) ON CONFLICT DO NOTHING',[alice,community.id,bob]);
+  await addManualMemoryItem(alice,community.id,{kind:'goal',content:'Other game goal'});
+  await addManualMemoryItem(bob,community.id,{kind:'goal',content:'Bob goal'});
+  const resetLease=await reserveChatLease(alice);
+  await assert.rejects(clearPlayerMemory(alice,local.id),/ongoing reply/);
+  await releaseChatLease(resetLease);
+  const reset=await clearPlayerMemory(alice,local.id);
+  assert.equal(reset.memory_revision,deleted.memory_revision+1);assert.equal(reset.progress,'');assert.equal(reset.memory,'');
+  assert.ok(reset.items.every(item=>item.status==='superseded'));
+  assert.deepEqual(await storedMemoryContext(alice,local.id),{progress:'',items:[]});
+  assert.deepEqual(await contextualChatHistory(alice,local.id),[]);
+  assert.equal((await query('SELECT content FROM messages WHERE id=$1',[sourceMessage.id])).rows[0].content,'I finished chapter 3 with Rain.');
+  assert.deepEqual(await applyMemoryExtraction({playerId:alice,gameId:local.id,expectedRevision:revisionAfterExtraction,userMessageId:sourceMessage.id,operations:[{op:'ADD',kind:'progress',content:'Finished chapter 3',evidence:'finished chapter 3'}]}),{saved:false,noop:true,reset:true});
+  const fresh=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[alice,local.id,'Now beginning again.'])).rows[0];
+  assert.deepEqual(await contextualChatHistory(alice,local.id),[{role:'user',content:'Now beginning again.'}]);
+  assert.equal((await storedMemoryContext(alice,community.id)).items[0].content,'Other game goal');
+  assert.equal((await storedMemoryContext(bob,community.id)).items[0].content,'Bob goal');
+  assert.ok(BigInt(fresh.id)>BigInt(reset.memory_reset_message_id));
 
   // Visitor contributions: signed-in proposals, votes, AI-ready review and stale-safe merge.
   const currentGuide=(await query('SELECT markdown,revision FROM documents WHERE game_id=$1 AND path=$2',[community.id,'guide.md'])).rows[0];

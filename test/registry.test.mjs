@@ -37,3 +37,41 @@ test('community review renders added and removed lines and pending source status
   assert.match(anonCard,/Sign in to vote up/);assert.match(anonCard,/\/sign-in\?return=/);
  }finally{await vite.close()}
 });
+test('responsive drawer uses an accessible dialog trigger and knowledge categories use disclosure buttons',async()=>{
+ const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
+ const previous=globalThis.location;
+ try{
+  const {NavigationDrawer}=await vite.ssrLoadModule('/web/navigation-drawer.jsx');
+  const {KnowledgeReader}=await vite.ssrLoadModule('/web/community.jsx');
+  const drawer=renderToStaticMarkup(React.createElement(NavigationDrawer,{open:false,onOpenChange:()=>{},title:'Game knowledge',trigger:'Browse knowledge'},'Navigation'));
+  assert.match(drawer,/Browse knowledge/);assert.match(drawer,/<button/);assert.match(drawer,/aria-haspopup="dialog"/);
+  globalThis.location={hash:''};
+  const html=renderToStaticMarkup(React.createElement(KnowledgeReader,{detail:{game:{id:'ff',title:'Game'},documents:[{path:'bosses/strategies.md',revision:1},{path:'characters/rain.md',revision:1}]}}));
+  assert.match(html,/Knowledge documents/);assert.match(html,/aria-expanded="false"/);assert.match(html,/Bosses/i);assert.match(html,/Characters/i);assert.doesNotMatch(html,/aria-expanded="true"/);
+ }finally{if(previous===undefined)delete globalThis.location;else globalThis.location=previous;await vite.close()}
+});
+test('Markdown and JSON Render produce real accessible tables, including formatted cells',async()=>{
+ const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
+ try{
+  const {Markdown}=await vite.ssrLoadModule('/web/markdown.jsx');
+  const {Generative}=await vite.ssrLoadModule('/web/game-ui.jsx');
+  const text='## Picks\n\n| Hero | Why |\n| --- | --- |\n| **Rain** | A \\| B |\n| Lasswell | [Guide](https://example.com) |\n\nEnd.';
+  const html=renderToStaticMarkup(React.createElement(Markdown,null,text));
+  assert.match(html,/<table>/);assert.match(html,/<th scope="col">Hero<\/th>/);assert.match(html,/<strong>Rain<\/strong>/);assert.match(html,/A \| B/);assert.match(html,/End\./);assert.doesNotMatch(html,/\| --- \|/);
+  const raw=renderToStaticMarkup(React.createElement(Markdown,null,'\x60\x60\x60\n| A | B |\n| --- | --- |\n\x60\x60\x60'));
+  assert.match(raw,/<pre>/);assert.doesNotMatch(raw,/<table>/);
+  const table={root:'root',elements:{root:{type:'Stack',props:{},children:['block-1']},'block-1':{type:'Table',props:{title:'Assignments',columns:['Hero','Vision'],rows:[['Rain','Unknown']]},children:[]}}};
+  const widget=renderToStaticMarkup(React.createElement(Generative,{ui:table}));
+  assert.match(widget,/Assignments/);assert.match(widget,/<th scope="row">Rain<\/th>/);assert.match(widget,/<td>Unknown<\/td>/);
+ }finally{await vite.close()}
+});
+test('player memory shows scoped remembered items, provenance, history and clear control',async()=>{
+ const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
+ try{
+  const {PlayerMemory}=await vite.ssrLoadModule('/web/player-memory.jsx');
+  const items=[{id:'one',status:'active',kind:'progress',content:'Chapter 3',edited_by:'extractor',evidence:'I reached chapter 3',source_message_id:'7'},{id:'two',status:'superseded',kind:'goal',content:'Previous goal',edited_by:'user'}];
+  const html=renderToStaticMarkup(React.createElement(PlayerMemory,{game:{id:'ff',title:'Example game'},state:{items,memory_revision:2}}));
+  assert.match(html,/What I know about this game/);assert.match(html,/Example game/);assert.match(html,/Chapter 3/);assert.match(html,/Chat message #7/);assert.match(html,/Previous goal/);assert.match(html,/Clear memory/);assert.match(html,/Remembered from conversation/);
+  const empty=renderToStaticMarkup(React.createElement(PlayerMemory,{game:{id:'ff',title:'Example game'},state:{items:[],memory_revision:3}}));assert.match(empty,/Nothing remembered yet/);
+ }finally{await vite.close()}
+});

@@ -10,6 +10,7 @@ const stat=z.strictObject({label:short,value:z.string().min(1).max(1000)});
 const props={
  Stack:z.strictObject({}),
  FactCard:z.strictObject({title,items:entries(stat,12)}),
+ Table:z.strictObject({title,columns:z.array(short).min(2).max(6),rows:entries(z.array(z.string().max(600)).min(2).max(6),20)}),
  PartyBuild:z.strictObject({title,members:entries(z.strictObject({name:short,role:short,equipment:entries(short,8),notes:detail}),8)}),
  CharacterProfile:z.strictObject({title,name:short,role:short,element:short.optional(),abilities:entries(short,8).optional(),equipment:entries(short,8).optional(),notes:detail.optional()}),
  EquipmentComparison:z.strictObject({title,items:entries(z.strictObject({name:short,stats:entries(stat,8),tradeoff:detail}),6)}),
@@ -21,6 +22,7 @@ const props={
 const descriptions={
  Stack:'Root layout: one vertical column of up to five game components.',
  FactCard:'Compact key/value reference facts for one game mechanic, item, or character.',
+ Table:'Compact row-oriented table for comparisons, assignments, item locations, ranks, or other tabular evidence. Every row has exactly the same number of cells as columns.',
  PartyBuild:'Recommended party members with roles, equipment or visions, and the reasoning for each.',
  CharacterProfile:'Single character overview with role, element or affinity, key abilities, equipment or visions, and usage or unlock notes.',
  EquipmentComparison:'Compare equipment or build choices side by side using known stats and qualitative tradeoffs.',
@@ -61,6 +63,7 @@ export function normalizeUi(value){
   const spec=parsed.data,root=spec.elements.root;
   if(root?.type!=='Stack'||Object.keys(spec.elements).length!==root.children.length+1||new Set(root.children).size!==root.children.length)return null;
   if(root.children.some(id=>!Object.hasOwn(spec.elements,id)||!leafType.includes(spec.elements[id].type)))return null;
+  if(root.children.some(id=>{const e=spec.elements[id];return e.type==='Table'&&e.props.rows.some(row=>row.length!==e.props.columns.length)}))return null;
   return gameCatalog.validate(spec).success?spec:null;
  }catch{return null;}
 }
@@ -68,6 +71,7 @@ export function parseUi(text){try{return normalizeUi(JSON.parse(text));}catch{re
 const example={root:'root',elements:{root:{type:'Stack',props:{},children:['block-1']},'block-1':{type:'QuestChecklist',props:{title:'Next steps',items:['Find the item']},children:[]}}};
 const examples={
  FactCard:{title:'Mechanic',items:[{label:'Stagger',value:'Short reference fact'}]},
+ Table:{title:'Assignments',columns:['Character','Current assignment','Alternative (if available)'],rows:[['Hero','Example gear','Unknown']]},
  PartyBuild:{title:'Suggested party',members:[{name:'Hero',role:'Tank',equipment:['Sword'],notes:'Why this member fits'}]},
  CharacterProfile:{title:'Hero overview',name:'Hero',role:'Tank',element:'Light',abilities:['Shield Wall'],equipment:['Sword'],notes:'How to use or unlock this character'},
  EquipmentComparison:{title:'Gear comparison',items:[{name:'Sword A',stats:[{label:'Attack',value:'+10'}],tradeoff:'Higher damage, no defense'}]},
@@ -77,8 +81,9 @@ const examples={
  QuestChecklist:{title:'Next steps',items:['Find the item']}
 };
 export const uiPrompt=[
- 'Answer the question normally in Markdown. When the answer matches one of the component intents below, include exactly one fenced bettergaming-ui JSON Render spec after the prose. This is expected, not optional: do not omit the UI just because the prose already explains it. Keep the prose complete, and only include facts grounded in retrieved evidence or player context. Never invent data; if a matching component would require unknown information, omit the fence.',
- 'Choose components by intent: party, team, character roster, roles, equipment/visions or recommended lineup -> PartyBuild. Single character overview, who is X, role, element/affinity, abilities or how to use/unlock a character -> CharacterProfile. Equipment, weapon, gear, build comparison or "which is better" -> EquipmentComparison. Per-character leveling, unlock or vision training step sequences -> ProgressionPath. Chapter, arc, act, story progression or ordered milestone timeline -> ProgressionTimeline. Boss fight, enemy strategy, preparation or fight phases -> BossStrategy. Quest steps, tasks, unlocks or actionable next steps -> QuestChecklist. Mechanic, item or reference facts without one of the above structures -> FactCard. Stack 1–5 components when the answer spans multiple intents (for example CharacterProfile plus PartyBuild, or ProgressionTimeline plus QuestChecklist).',
+ 'Answer in concise Markdown with a direct, evidence-backed recommendation. Use a structured UI only when it improves the answer. Do not repeat identical information in prose, Markdown tables and widgets. Keep the key conclusion and qualifications in prose so it remains useful if the widget is unavailable. Prefer one concise Table for multi-row comparisons and item/party assignments, or a standard Markdown table on separate lines (header, separator, one row per line), never both for the same data.',
+ 'Choose components by intent: tabular comparison, roster assignments, locations, levels, costs or stats -> Table; actual party lineup with simultaneous compatible equipment -> PartyBuild; one character -> CharacterProfile; equipment/gear tradeoffs with shared attributes -> EquipmentComparison; sequential per-character training -> ProgressionPath; chapter or milestone timeline -> ProgressionTimeline; boss preparation/fight phases -> BossStrategy; actionable tasks -> QuestChecklist; compact reference -> FactCard. Prefer one or two distinct components, only stack more if genuinely useful. Avoid long dense cards for rows that fit a table.',
+ 'For builds, distinguish what is unlocked or obtainable from what the player explicitly owns or has equipped. Do not infer inventory from chapter alone. Respect limited copies, slot limits, character availability, prerequisites and mutually exclusive choices. Label alternative options separately; never present alternatives as simultaneous equipment. If the roster or exact values are not verified, say unknown, ask a focused question, or label an assumption. Never make up exact stats, mastery ranks, unlocks or tier ratings. Cross-check conflicts against actual evidence; cite actual sources, not illustrative catalog examples.',
  'Return a complete JSON object, not JSON patches. Required root key "root" with a Stack and 1–5 child IDs "block-1" through "block-5". Every leaf has type, props and children: []. No actions, events, expressions, state, HTML, links or extra properties. Use literal strings. The fence label must be exactly bettergaming-ui.',
  'Example format (illustrative, not game evidence):\n```bettergaming-ui\n'+JSON.stringify(example)+'\n```',
  'Available leaf components (intent, props JSON Schema, and literal prop shape example — all values illustrative, not game evidence):',

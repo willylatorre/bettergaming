@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS player_games (
  memory text NOT NULL DEFAULT '', progress text NOT NULL DEFAULT '', memory_revision integer NOT NULL DEFAULT 0,
  PRIMARY KEY(player_id,game_id)
 );
+ALTER TABLE player_games ADD COLUMN IF NOT EXISTS memory_reset_message_id bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS messages (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, player_id uuid NOT NULL REFERENCES players(id), game_id text NOT NULL REFERENCES games(id),
  role text NOT NULL CHECK(role IN ('user','assistant')), content text NOT NULL, ui jsonb, created_at timestamptz NOT NULL DEFAULT now()
