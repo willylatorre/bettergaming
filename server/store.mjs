@@ -49,8 +49,14 @@ export async function init(){
 }
 export async function ensurePlayerGame(player,game){await query('INSERT INTO player_games(player_id,game_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[player,game]);}
 export async function memory(player,game){await ensurePlayerGame(player,game); return (await query('SELECT memory,progress,memory_revision,memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2',[player,game])).rows[0];}
+export async function enqueueWithin(sql,player,game,kind,payload){
+ const id=randomUUID();
+ await checkJobAdmission(sql,player,kind);
+ await sql('INSERT INTO jobs(id,player_id,game_id,kind,payload) VALUES($1,$2,$3,$4,$5)',[id,player,game,kind,JSON.stringify(payload)]);
+ return id;
+}
 export async function enqueue(player,game,kind,payload){
- const client=await db.connect(),sql=client.query.bind(client),id=randomUUID();
- try{await sql('BEGIN');await checkJobAdmission(sql,player,kind);await sql('INSERT INTO jobs(id,player_id,game_id,kind,payload) VALUES($1,$2,$3,$4,$5)',[id,player,game,kind,JSON.stringify(payload)]);await sql('COMMIT');return id;}
+ const client=await db.connect(),sql=client.query.bind(client);
+ try{await sql('BEGIN');const id=await enqueueWithin(sql,player,game,kind,payload);await sql('COMMIT');return id;}
  catch(error){await sql('ROLLBACK');throw error;}finally{client.release();}
 }

@@ -56,8 +56,26 @@ const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSou
 });
 
 export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visible}){
- const [saved,setSaved]=useState(()=>new Set(state.savedSources||[])),[pendingSources,setPendingSources]=useState(()=>new Set(state.pendingSources||[]));
- useEffect(()=>{setSaved(new Set(state.savedSources||[]));setPendingSources(new Set(state.pendingSources||[]));},[state.savedSources,state.pendingSources]);
+ const [saved,setSaved]=useState(()=>new Set(state.savedSources||[])),[pendingSources,setPendingSources]=useState(()=>new Set(state.pendingSources||[])),[sourcesPending,setSourcesPending]=useState(!!state.sourcesPending);
+ useEffect(()=>{setSaved(new Set(state.savedSources||[]));setPendingSources(new Set(state.pendingSources||[]));setSourcesPending(!!state.sourcesPending);},[state.savedSources,state.pendingSources,state.sourcesPending]);
+ // The SDK finish event no longer waits for source review. Reconcile only
+ // lightweight source status while the visible chat has outbox work.
+ useEffect(()=>{
+  if(!visible||!sourcesPending)return;
+  let alive=true,timer,failures=0;
+  const controller=new AbortController();
+  async function poll(){
+   try{
+    const result=await api('/api/games/'+game.id+'/source-status',undefined,{signal:controller.signal});
+    if(!alive)return;
+    setSaved(new Set(result.savedSources||[]));setPendingSources(new Set(result.pendingSources||[]));
+    setSourcesPending(!!result.sourcesPending);
+    failures=0;if(result.sourcesPending)timer=setTimeout(poll,1500);
+   }catch{if(alive)timer=setTimeout(poll,Math.min(30000,1500*2**Math.min(++failures,5)));}
+  }
+  timer=setTimeout(poll,1000);
+  return()=>{alive=false;clearTimeout(timer);controller.abort();};
+ },[visible,sourcesPending,game.id]);
  const saveSource=useCallback(async source=>{try{const r=await api('/api/games/'+game.id+'/sources',{id:source.id});if(r.status==='review')setPendingSources(old=>new Set(old).add(source.url));else setSaved(old=>new Set(old).add(source.url));notify(r.status==='review'?'Submitted for community review':'Source saved to knowledge');}catch(e){notify(e.message);}},[game.id,notify]);
  const [tool,setTool]=useState(''),[sendVersion,setSendVersion]=useState(0),chatVersion=useRef(0),chatPerf=useRef(null),follow=useRef(true),sending=useRef(false);
  const initialMessages=useMemo(()=>toChatMessages(state.messages),[state.messages]);
@@ -69,6 +87,7 @@ export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visibl
  const {messages,sendMessage,status,error,clearError,setMessages}=useChat({
   id:game.id,transport,experimental_throttle:32,messages:initialMessages,
   onData:part=>{if(part.type==='data-status')setTool(part.data.tool.replaceAll('_',' '));if(part.type==='data-sources'){
+   if(part.data.some(s=>s.origin!=='saved'))setSourcesPending(true);
    const pending=part.data.filter(s=>s.origin==='pending').map(s=>s.url),stored=part.data.filter(s=>s.origin==='saved').map(s=>s.url);
    if(pending.length)setPendingSources(old=>new Set([...old,...pending]));if(stored.length)setSaved(old=>new Set([...old,...stored]));
   }},
