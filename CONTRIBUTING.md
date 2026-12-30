@@ -29,11 +29,7 @@ Bookmarks and KnowledgeHub links are useful research starting points, not
 independent evidence that any gameplay claim is correct. Community links can
 be removed by review. See [revision history](docs/revision-history.md).
 
-Repository seed files are under `knowledge/games/<game-id>/`; published
-database changes are **not** overwritten by seed edits on restart. The public
-[knowledge export](docs/community-export.md) is the easiest way to retrieve
-the published snapshot. A repository PR changing a seed does not itself
-modify an existing deployment's reviewed knowledge.
+The canonical published snapshot is in [bettergaming-knowledge](https://github.com/willylatorre/bettergaming-knowledge) under `games/<game-id>/`. Merged guide changes reach running deployments through background Git sync, without a redeploy. The public [knowledge export](docs/community-export.md) is also available.
 
 ## Code contributions
 
@@ -58,4 +54,4 @@ private data are excluded. See the [license policy](NOTICE.md) and
 
 ## Community knowledge vs application code
 
-Submit original game guide and manifest changes to [bettergaming-knowledge](https://github.com/willylatorre/bettergaming-knowledge), not the legacy bundled `knowledge/` directory. The application consumes an independent local Git snapshot. Community edits from in-app contribution reviews and authorized ingestion are queued for publication only after admin approval. Do not include raw transcripts, private memory, player data, credentials or unlicensed content. See [the Git architecture and cutover instructions](docs/community-git.md).
+Submit original game guide and manifest changes to [bettergaming-knowledge](https://github.com/willylatorre/bettergaming-knowledge), not the application repository. The application consumes an independent local Git snapshot. Community edits from in-app contribution reviews and authorized ingestion are queued for publication only after admin approval. Do not include raw transcripts, private memory, player data, credentials or unlicensed content. See [the Git architecture and cutover instructions](docs/community-git.md).

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {execFile} from 'node:child_process';
-import {loadSnapshot,contentHash} from '../server/community-git.mjs';
+import {loadSnapshot,contentHash,parseGameManifest,syncGameManifest} from '../server/community-git.mjs';
 import {publishApproved} from '../server/community-publication.mjs';
 const exec=promisify(execFile);
 test('local Git snapshot preserves exact Markdown, independent revision history, and section indexing',async()=>{
@@ -38,4 +38,16 @@ test('approved publication creates one exact public PR, resumes after merge and 
  await publishApproved({...row,pr_number:7,head_sha:head,merge_started:true},settings,f.api);assert.equal(f.writes.length,4);
  const stale=fixture();await assert.rejects(publishApproved({...row,base_hash:'bad'},settings,stale.api),/base changed/);assert.equal(stale.writes.length,0);
  const race=fixture();race.race();await assert.rejects(publishApproved(row,settings,race.api),/branch protection/);assert.equal(race.writes.at(-1).data.force,false);
+});
+
+// Metadata moved to Git without deleting local/private data or reviving removed hubs.
+test('public manifest defaults validate URLs and seed only visible community games without replacing user metadata',async()=>{
+ const game=parseGameManifest('demo',{title:'Demo',genre:'RPG',description:'Fixture',logo:'https://example.org/logo.png',knowledgeHubs:[{title:'Wiki',url:'https://example.org/wiki'}]});
+ assert.equal(game.logo,'https://example.org/logo.png');assert.deepEqual(game.knowledgeHubs,[{title:'Wiki',url:'https://example.org/wiki'}]);
+ assert.throws(()=>parseGameManifest('demo',{...game,logo:'file:///private'}),/Invalid public game logo/);
+ assert.throws(()=>parseGameManifest('demo',{...game,knowledgeHubs:[{title:'Private',url:'https://user:password@example.org/'}]}),/Invalid public KnowledgeHub/);
+ const calls=[];await syncGameManifest(async(sql,params)=>{calls.push({sql,params});return {rowCount:1};},game);
+ assert.match(calls[0].sql,/games.scope='community' AND games.publication='published'/);assert.match(calls[0].sql,/WHEN games.logo='' THEN EXCLUDED.logo ELSE games.logo/);
+ assert.match(calls[1].sql,/NOT EXISTS\(SELECT 1 FROM knowledge_hub_removals/);assert.match(calls[1].sql,/ON CONFLICT DO NOTHING/);
+ calls.length=0;await syncGameManifest(async(sql,params)=>{calls.push({sql,params});return {rowCount:0};},game);assert.equal(calls.length,1,'local game collision must not seed links');
 });

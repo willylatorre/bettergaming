@@ -2,7 +2,8 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdir,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {normalizeSource} from './live.mjs';
 import {chunkMarkdown} from './document-sections.mjs';
 import {knowledgeCache} from './knowledge-cache.mjs';
 
@@ -46,13 +47,33 @@ export function parseGitHistory(raw){
 }
 export function gitHistory(game,path){const entries=current.histories.get('games/'+game+'/'+path)||[];return entries.map((entry,i)=>({...entry,revision:entries.length-i,kind:'git',summary:'Community knowledge change',provenance:{commit:entry.commit},license:'CC-BY-SA-4.0'}));}
 export async function gitHistoricalDocument(game,path,revision){const entry=gitHistory(game,path).find(x=>x.revision===revision);if(!entry)return null;try{return {...entry,markdown:await git(['show',entry.commit+':games/'+game+'/'+path])};}catch{return null;}}
+export function parseGameManifest(id,raw){
+ if(!raw||typeof raw.title!=='string'||typeof raw.genre!=='string'||typeof raw.description!=='string')throw Error('Invalid public game manifest');
+ const logo=raw.logo===undefined||raw.logo===''?'':normalizeSource({url:raw.logo},'web')?.url;
+ if(logo===undefined)throw Error('Invalid public game logo URL');
+ const hubs=raw.knowledgeHubs??[];
+ if(!Array.isArray(hubs)||hubs.length>1000)throw Error('Invalid KnowledgeHub starter links');
+ const links=new Map();for(const hub of hubs){if(typeof hub?.title!=='string'||!hub.title.trim())throw Error('Invalid KnowledgeHub starter title');const link=normalizeSource(hub,'web');if(!link)throw Error('Invalid public KnowledgeHub URL');links.set(link.url,{url:link.url,title:link.title});}
+ return {id,title:raw.title,genre:raw.genre,description:raw.description,logo,knowledgeHubs:[...links.values()]};
+}
+// Manifest defaults are additive during the link migration. Never overwrite
+// an existing user-selected logo, restore a removed hub, or touch local games.
+export async function syncGameManifest(sql,game){
+ const result=await sql("INSERT INTO games(id,title,genre,description,logo,scope,publication) VALUES($1,$2,$3,$4,$5,'community','published') ON CONFLICT(id) DO UPDATE SET title=EXCLUDED.title,genre=EXCLUDED.genre,description=EXCLUDED.description,logo=CASE WHEN games.logo='' THEN EXCLUDED.logo ELSE games.logo END WHERE games.scope='community' AND games.publication='published' RETURNING id",[game.id,game.title,game.genre,game.description,game.logo]);
+ if(!result.rowCount||!game.knowledgeHubs.length)return;
+ const links=game.knowledgeHubs.map(link=>({...link,id:randomUUID()}));
+ await sql(`INSERT INTO knowledge_hubs(id,game_id,url,title)
+ SELECT h.id,$1,h.url,h.title FROM jsonb_to_recordset($2::jsonb) AS h(id uuid,url text,title text)
+ WHERE NOT EXISTS(SELECT 1 FROM knowledge_hub_removals r WHERE r.game_id=$1 AND r.url=h.url)
+ ON CONFLICT DO NOTHING`,[game.id,JSON.stringify(links)]);
+}
 export async function loadSnapshot(commit,runGit=git){
  const entries=(await runGit(['ls-tree','-r','-z',commit,'games'])).split('\0').filter(Boolean);
  const history=parseGitHistory(await runGit(['log','--first-parent','--diff-merges=first-parent','--no-renames','--format=@@%H %ct','--name-only',commit,'--','games']));
  const next={commit,games:new Map(),documents:new Map(),histories:history};
  const files=[];for(const entry of entries){const [header,path]=entry.split('\t');const [mode,type,blob]=header.split(' '),[,game,...parts]=path.split('/'),relative=parts.join('/');if(mode!=='100644'||type!=='blob'||!gitGameId.test(game)||!(relative==='game.json'||gitDocumentPath.test(relative)))continue;files.push({game,relative,blob,path});}
  for(let i=0;i<files.length;i+=12)await Promise.all(files.slice(i,i+12).map(async({game,relative,blob,path})=>{
-  if(relative==='game.json'){const raw=JSON.parse(await runGit(['show',commit+':'+path]));if(typeof raw.title!=='string'||typeof raw.genre!=='string'||typeof raw.description!=='string')throw Error('Invalid public game manifest');next.games.set(game,{id:game,title:raw.title,genre:raw.genre,description:raw.description});return;}
+  if(relative==='game.json'){next.games.set(game,parseGameManifest(game,JSON.parse(await runGit(['show',commit+':'+path]))));return;}
   const histories=history.get(path)||[];if(!histories.length)throw Error('Missing document history');const previous=current.documents.get(game)?.get(relative),markdown=previous?.blob===blob?previous.markdown:await runGit(['show',commit+':'+path]);
   const sections=previous?.blob===blob?previous.sections:chunkMarkdown(markdown).map(section=>({...section,search:{body:section.markdown.toLowerCase(),heading:section.heading.toLowerCase(),path:relative}}));
   if(!next.documents.has(game))next.documents.set(game,new Map());next.documents.get(game).set(relative,{path:relative,blob,commit:histories[0].commit,revision:histories.length,updated_at:histories[0].created_at,license:'CC-BY-SA-4.0',markdown,sections,sha256:contentHash(markdown)});
@@ -60,7 +81,7 @@ export async function loadSnapshot(commit,runGit=git){
  for(const [id,docs] of next.documents){if(!next.games.has(id))throw Error('Game Markdown has no game.json: '+id);next.documents.set(id,new Map([...docs].sort(([a],[b])=>a.localeCompare(b))));}
  if(!next.games.size)throw Error('Knowledge repository has no game manifests; merge the migration PR first.');return next;
 }
-export async function syncCommunityGit(sql,{fetchRemote=true}={}){
+export async function syncCommunityGit(transaction,{fetchRemote=true}={}){
  if(!communityGitEnabled())return null;if(syncing)return syncing;
  syncing=(async()=>{
   const checkout=root(),parent=resolve(checkout,'..');await mkdir(parent,{recursive:true});
@@ -72,7 +93,8 @@ export async function syncCommunityGit(sql,{fetchRemote=true}={}){
   const verified=current.commit||(await git(['rev-parse','--verify','refs/bettergaming/validated']).catch(()=>'' )).trim();
   if(verified)await git(['merge-base','--is-ancestor',verified,commit]);
   const candidate=await loadSnapshot(commit);
-  for(const game of candidate.games.values())await sql("INSERT INTO games(id,title,genre,description,scope,publication) VALUES($1,$2,$3,$4,'community','published') ON CONFLICT(id) DO UPDATE SET title=EXCLUDED.title,genre=EXCLUDED.genre,description=EXCLUDED.description WHERE games.scope='community' AND games.publication='published'",[game.id,game.title,game.genre,game.description]);
+  // Keep the game lock through hub insertion so concurrent removal tombstones win.
+  for(const game of candidate.games.values())await transaction(sql=>syncGameManifest(sql,game));
   await git(['update-ref','refs/bettergaming/validated',commit]);
   current=candidate;knowledgeCache.clear();return commit;
  })().finally(()=>{syncing=null;});return syncing;

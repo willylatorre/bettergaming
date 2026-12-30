@@ -1,8 +1,8 @@
 # Licensing and third-party material
 
 - Project source code and software documentation: [MIT](LICENSE).
-- Original guide prose in the repository's knowledge directory:
-  [CC BY-SA 4.0](knowledge/README.md).
+- Original community guide prose in [bettergaming-knowledge](https://github.com/willylatorre/bettergaming-knowledge):
+  [CC BY-SA 4.0](https://github.com/willylatorre/bettergaming-knowledge/blob/main/LICENSE.md).
 - Published database guide documents: check the individual export license
   field; unreviewed or mixed-rights content has no blanket license label.
 - Game names, trademarks and publisher artwork (including the Final Fantasy
