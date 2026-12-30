@@ -1,3 +1,4 @@
+import {beginPerf,captureTrace,perfPaint,finishPerf} from './performance.mjs';
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Gamepad2,MessagesSquare,Database,Settings,LogOut,Send,Plus,BookOpen,PanelLeftClose,Sparkles,CheckCircle2,ChevronRight,ArrowRight,FileText,ShieldCheck,Menu,LoaderCircle,ExternalLink,Globe,GitPullRequest,Lock} from 'lucide-react';
@@ -26,9 +27,10 @@ function Chat({game,state,onRefresh,notify,canSave,visible}){
  const [saved,setSaved]=useState(()=>new Set(state.savedSources||[])),[pendingSources,setPendingSources]=useState(()=>new Set(state.pendingSources||[]));
  useEffect(()=>{setSaved(new Set(state.savedSources||[]));setPendingSources(new Set(state.pendingSources||[]));},[state.savedSources,state.pendingSources]);
  async function saveSource(source){try{const r=await api('/api/games/'+game.id+'/sources',{id:source.id});if(r.status==='review')setPendingSources(old=>new Set(old).add(source.url));else setSaved(old=>new Set(old).add(source.url));notify(r.status==='review'?'Submitted for community review':'Source saved to knowledge');}catch(e){notify(e.message);}}
- const [prompt,setPrompt]=useState(''),[tool,setTool]=useState(''),end=useRef(null),form=useRef(null),chatVersion=useRef(0);
+ const [prompt,setPrompt]=useState(''),[tool,setTool]=useState(''),end=useRef(null),form=useRef(null),chatVersion=useRef(0),chatPerf=useRef(null);
  const [transport]=useState(()=>new DefaultChatTransport({
   api:'/api/games/'+game.id+'/chat',
+  fetch:async(...args)=>{const trace=chatPerf.current,response=await fetch(...args);captureTrace(trace,response);return response;},
   prepareSendMessagesRequest:({messages})=>({body:{message:messages.at(-1).parts.filter(p=>p.type==='text').map(p=>p.text).join(''),requestId:crypto.randomUUID()}})
  }));
  const {messages,sendMessage,status,error,clearError,setMessages}=useChat({
@@ -37,9 +39,17 @@ function Chat({game,state,onRefresh,notify,canSave,visible}){
   onFinish:()=>{setTool('');void reconcile();},onError:()=>{setTool('');void reconcile();}
  });
  const busy=status==='submitted'||status==='streaming';
+ useEffect(()=>{
+  const trace=chatPerf.current;if(!trace)return;
+  trace.commits++;
+  if(busy){trace.busySeen=true;if(visible)perfPaint(trace,'feedbackMs');}
+  if(trace.busySeen&&visible){const last=messages.at(-1);if(last?.role==='assistant'&&last.parts.some(p=>p.type==='text'&&p.text.trim()||p.type==='data-draft'&&p.data?.text?.trim()))perfPaint(trace,'firstVisibleTokenMs');}
+  if(!busy&&trace.busySeen){finishPerf(trace,status==='error'?'error':'complete');chatPerf.current=null;}
+ });
+
  async function reconcile(){const version=chatVersion.current,value=await onRefresh();if(value&&(!value.gameId||value.gameId===game.id)&&version===chatVersion.current)setMessages(toChatMessages(value.messages));}
  useEffect(()=>{if(visible)end.current?.scrollIntoView({behavior:'smooth'})},[messages,tool,visible]);
- async function send(question){const q=question.trim();if(!q||busy)return;chatVersion.current++;setPrompt('');setTool('');clearError();try{await sendMessage({text:q})}catch(e){notify(e.message);}}
+ async function send(question){const q=question.trim();if(!q||busy)return;chatVersion.current++;chatPerf.current=beginPerf('chat-client');setPrompt('');setTool('');clearError();try{await sendMessage({text:q})}catch(e){finishPerf(chatPerf.current,'error');chatPerf.current=null;notify(e.message);}}
  return <div className="chat"><div className="chat-scroll">{messages.length===0?<div className="welcome"><div className="game-emblem"><Gamepad2 size={40}/></div><div className="eyebrow">YOUR GAME COMPANION</div><h1>Ready to chat?</h1><p>Ask anything about {game.title}. I'll use the game knowledge and your progress to help you find the next move.</p><div className="suggestions">{['What should I prioritize at my current chapter?','Help me optimize my party and leveling.','What useful items can I obtain now?','Explain the core combat mechanics.'].map(s=><button key={s} onClick={()=>send(s)}>{s}<ArrowRight size={17}/></button>)}</div></div>:<div className="messages">{messages.map((m,i)=><div key={m.id} className={'message '+m.role}>{m.role==='assistant'&&<div className="assistant-avatar"><Sparkles size={18}/></div>}<div className="message-body"><Markdown>{(m.parts.filter(p=>p.type==='text').map(p=>p.text).join('')||(busy&&i===messages.length-1?m.parts.find(p=>p.type==='data-draft')?.data?.text:''))||' '}</Markdown><Generative ui={m.parts.find(p=>p.type==='data-ui')?.data}/><LiveSources sources={m.parts.find(p=>p.type==='data-sources')?.data} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={game.scope} onSave={saveSource}/></div></div>)}{busy&&<div className="activity"><LoaderCircle size={15} className="spin"/>{tool?'Searching '+tool+'…':'Thinking…'}</div>}<div ref={end}/></div>}</div><div className="composer-wrap">{error&&<div className="error">{error.message}</div>}<form ref={form} className="composer" onSubmit={e=>{e.preventDefault();send(prompt)}}><textarea rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={'Ask about '+game.title+'…'} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();form.current.requestSubmit()}}}/><div className="composer-bottom"><span><Sparkles size={14}/> Game knowledge connected</span><button className="send" type="submit" disabled={busy||!prompt.trim()} aria-label="Send message"><Send size={18}/></button></div></form><small>Answers can be incomplete. Verify game-changing decisions with sources.</small></div></div>}
 const autoOption={id:'openrouter/auto',name:'OpenRouter Auto',chat:true,input:null,output:null};
 const formatPrice=n=>n===null||n===undefined?'—':'$'+n.toLocaleString('en-US',{maximumSignificantDigits:4});
@@ -108,11 +118,11 @@ function WorkspaceNavigation({game,games,view,go,select,add,me,signOut}){
 }
 function App(){
  const [me,setMe]=useState(undefined),[entitlement,setEntitlement]=useState(null),[games,setGames]=useState([]),[loaded,setLoaded]=useState(false),[route,setRoute]=useState(location.pathname+location.search),[states,setStates]=useState({}),[stateErrors,setStateErrors]=useState({}),[toast,setToast]=useState(''),[sidebar,setSidebar]=useState(false),[adding,setAdding]=useState(false);
- const session=useRef(null),requests=useRef({}),toastTimer=useRef(null);
+ const session=useRef(null),requests=useRef({}),toastTimer=useRef(null),navPerf=useRef(null);
  const compact=useSmallViewport('(max-width: 900px)');
  const selection=workspaceLocation(route),library=libraryGames(games),game=selectedGame(games,selection.game),active=game?.id||'',view=selection.view==='review'&&!me?.admin?'chat':selection.view,state=gameStateFor(states,active);
  const notify=m=>{setToast(m);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),4500)};
- const navigate=(path,{replace=false}={})=>{setAdding(false);if(path!==location.pathname+location.search){history[replace?'replaceState':'pushState']({},'',path);setRoute(path);}setSidebar(false);};
+ const navigate=(path,{replace=false}={})=>{if(!replace&&path!==location.pathname+location.search){const target=workspaceLocation(path);if(target.view==='chat'){finishPerf(navPerf.current,'interrupted');navPerf.current=beginPerf('navigation',states[target.game]?'warm':'cold');}else{finishPerf(navPerf.current,'interrupted');navPerf.current=null;}}setAdding(false);if(path!==location.pathname+location.search){history[replace?'replaceState':'pushState']({},'',path);setRoute(path);}setSidebar(false);};
  const go=(next,id=active)=>navigate(workspaceHref(id,next));
  useEffect(()=>{const pop=()=>{setRoute(location.pathname+location.search);setAdding(false);setSidebar(false)};window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop)},[]);
  async function refreshMe(){try{const x=await api('/api/me');if(session.current!==x.email){session.current=x.email;requests.current={};setStates({});setStateErrors({});setLoaded(false);setGames([])}setMe(x);try{setEntitlement(await api('/api/entitlements'))}catch{setEntitlement(null)}return x}catch{session.current=null;setMe(null)}}
@@ -121,7 +131,8 @@ function App(){
   try{const value=await api('/api/games/'+id+'/state');if(session.current===owner&&requests.current[id]===version){setStates(old=>putGameState(old,id,value));setStateErrors(old=>({...old,[id]:''}));return value}}
   catch(e){if(session.current===owner&&requests.current[id]===version)setStateErrors(old=>({...old,[id]:e.message}));}
  }
- useEffect(()=>{void refreshMe()},[]);
+ useEffect(()=>{if(selection.view==='chat')navPerf.current=beginPerf('navigation','cold');void refreshMe()},[]);
+ useEffect(()=>{if(navPerf.current&&me&&loaded&&active&&state&&view==='chat'&&(!selection.game||selection.game===active)){const trace=navPerf.current;navPerf.current=null;requestAnimationFrame(()=>requestAnimationFrame(()=>finishPerf(trace)));}},[me,loaded,active,state,view,selection.game]);
  useEffect(()=>{if(!me)return;if(routeForPath(location.pathname)==='sign-in'){location.replace(postLoginDestination(location.pathname,new URLSearchParams(location.search).has('oauth_error')?'':location.search));return;}if(routeForPath(location.pathname)!=='consent')refreshGames().catch(e=>{setLoaded(true);notify(e.message)})},[me?.email]);
  useEffect(()=>{if(loaded&&active&&selection.game!==active&&routeForPath(location.pathname)==='workspace')navigate(workspaceHref(active,view),{replace:true})},[loaded,active,selection.game,view]);
  useEffect(()=>{if(me&&active)void refreshState(active)},[active,me?.email]);

@@ -45,9 +45,8 @@ npm test
 npm run build
 ```
 
-For integration tests, set TEST_DATABASE_URL to the disposable test database;
-never use production. Keep the shared MCP catalog, server-side authorization,
-and client UI schema synchronized. Do not commit credentials, user data, or
+Tests must run without PostgreSQL or live provider credentials. Keep high-value deterministic behavior and security tests; avoid tests that simply restate implementation details.
+Keep the server catalog and client UI schema synchronized. Do not commit credentials, user data, or
 local environment files. Keep changes scoped and explain schema migrations,
 privacy effects, tests, and rollback considerations.
 

@@ -1,7 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeSource,extractCitations,searchLive,hubMatches} from '../server/live.mjs';
-import {rankDocuments} from '../server/knowledge.mjs';
 test('live sources accept HTTPS links, normalize tracking and restrict thumbnails',()=>{
  assert.equal(normalizeSource({url:'javascript:alert(1)'},'web'),null);
  assert.equal(normalizeSource({url:'https://a:b@example.com/'},'web'),null);
@@ -17,7 +16,6 @@ test('image fallback returns sourced page links rather than invented thumbnails'
  const requests=[];const result=await searchLive({router:{chat:{send:async r=>{requests.push(r);return {choices:[{message:{content:'A map page',annotations:[{type:'url_citation',urlCitation:{url:'https://example.com/map',title:'Map'}}]}}]};}}},model:'vendor/model',game:'Example Game',query:'map of caves',kind:'image',braveKey:''});
  assert.equal(result.sources[0].kind,'web');assert.equal(result.sources[0].thumbnail,null);assert.match(result.warning,/image/i);assert.equal(requests[0].chatRequest.tools[0].type,'openrouter:web_search');
 });
-test('unrelated documents are not returned as evidence',()=>assert.deepEqual(rankDocuments([{path:'bosses/dragon.md',markdown:'The dragon is strong.'}],'Where is Firion?'),[]));
 test('Brave image results use provider thumbnails and retain the actual source page',async()=>{
  const result=await searchLive({router:null,model:'vendor/model',game:'Example Game',query:'cave map',kind:'image',braveKey:'fixture',fetcher:async(url,options)=>{
   assert.equal(new URL(url).hostname,'api.search.brave.com');assert.equal(new URL(url).searchParams.get('q'),'Example Game cave map');assert.equal(options.headers['X-Subscription-Token'],'fixture');

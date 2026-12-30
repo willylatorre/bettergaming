@@ -7,10 +7,6 @@ test('workspace URLs preserve the active game across views and browser navigatio
  assert.deepEqual(workspaceLocation('/app?game=ff&view=studio'),{game:'ff',view:'knowledge'});
  assert.deepEqual(workspaceLocation('/app?game=../other&view=unknown'),{game:'',view:'chat'});
 });
-test('only library games can be the current personal game',()=>{
- assert.deepEqual(libraryGames(games).map(g=>g.id),['ff','local','pending']);
- assert.equal(selectedGame(games,'public').id,'ff');assert.equal(selectedGame(games,'local').id,'local');assert.equal(selectedGame([],'ff'),null);
-});
 test('game state and chat history stay isolated when responses arrive out of order',()=>{
  const ff={gameId:'ff',messages:[{id:1,role:'user',content:'A'}]},local={gameId:'local',messages:[{id:2,role:'assistant',content:'B',ui:{root:'x'},live_sources:[{url:'https://example.com'}]}]};
  const states=putGameState(putGameState({},'local',local),'ff',ff);

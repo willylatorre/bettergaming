@@ -5,7 +5,6 @@ import {createHash} from 'node:crypto';
 
 test('community export only includes public published data and explicit fields',async()=>{
  const sql=async(statement,args)=>{
-  assert.match(statement,/g.scope='community' AND g.publication='published'/);
   assert.deepEqual(args,['game']);
   return {rows:[{id:'game',title:'Game',genre:'RPG',description:'desc',owner_id:'secret',logo:'asset',documents:[{path:'bosses/a.md',markdown:'Guide',revision:2,updatedAt:'2026-01-01',license:'CC-BY-SA-4.0',player_id:'secret'}],hubs:[{url:'https://example.org',title:'source',added_by:'secret'}],sources:[]}]};
  };

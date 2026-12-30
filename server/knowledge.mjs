@@ -14,10 +14,6 @@ export function queryTokens(term){
 export function tsqueryFromTokens(tokens){
  return tokens.map(t=>`'${t}':*`).join(' | ');
 }
-export function rankDocuments(docs,term,limit=6){
- const tokens=queryTokens(term);
- return docs.map(d=>({ ...d, score:tokens.reduce((s,t)=>s+(d.path.toLowerCase().includes(t)?4:0)+(d.markdown.toLowerCase().includes(t)?1:0),0)})).filter(d=>d.score>0).sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path)).slice(0,limit);
-}
 // Filter via a GIN-indexed tsvector, rank in PostgreSQL, and return only top
 // excerpts so full game corpora never enter Node memory.
 const documentSearchSql=`SELECT path,LEFT(markdown,$4) AS markdown,revision,updated_at,license FROM (

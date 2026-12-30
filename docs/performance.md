@@ -1,0 +1,35 @@
+# Performance baseline (#34)
+
+## Enable and capture
+
+- Server: set `PERF_SAMPLE_RATE=1` on a development/staging deployment (default 0; values between 0 and 1 sample requests). Collect application logs containing `BG_PERF`. Do not use 100% sampling on busy production instances.
+- Web: in the browser console, run `sessionStorage.setItem('bettergaming:perf','1'); location.reload()`. The page retains up to 200 timing records, without message content. Export only these records with `copy(JSON.stringify(window.bettergamingPerf()))` in Chromium DevTools; save as browser.json. Disable using `sessionStorage.removeItem('bettergaming:perf'); location.reload()`.
+- Run `node scripts/performance-report.mjs server.log browser.json`. It groups numeric metrics by endpoint and cold/warm navigation, reports sample count, p50 and p95, excludes failed/interrupted requests, and correlates server/browser chat traces with the random trace ID in the response header.
+
+The server measures request wall time, first provider event and text delta, admission/history/context, provider finish, persistence and secondary work, model turns/usage, tool calls, bytes written to the response body (SSE framing included, HTTP/TLS framing excluded), and queue wait from job creation. Query counters cover calls using the shared store query function, not all driver transaction or auth internals. Client metrics measure time to response headers, submitted feedback and visible assistant text (double-animation-frame approximation), completion of the streaming status, React commit count and long tasks where supported. Navigation measures initial selected chat readiness and subsequent in-app game navigation, distinguishing cached state from cold state. These are estimates, not a browser paint profiler or an exhaustive DB trace. The model-turn counter excludes separate nested search model requests; usage reports actual SDK counters where available.
+
+No request path containing a game ID, player ID, prompt, source text, SQL, credentials or raw error body is included in telemetry. Server timing is sampled and browser timing is opt-in; no client data is uploaded.
+
+## Reproducible workload
+
+Use the same selected game (e.g. Final Fantasy Resonance), version, model, provider configuration, account context and network conditions when comparing changes. Work with synthetic player context in staging. Repeat 20 times per scenario; report cold and warm sequences separately, allowing for quota limits. Never send personal data to live search.
+
+1. Simple fact: "What does a Vision do?"
+2. Multi-step progression: "At chapter 3, how should I prioritize my party's Vision training?"
+3. Ambiguous follow-up: "Which one should I level next?" after the previous response.
+4. Live discovery: "Find a video guide for the chapter 3 dungeon."
+5. Navigate from the workspace to another game, return, and reload the workspace. Record cold page and warm revisit separately.
+
+Record qualitative correctness/grounding, spoilers, citations and structured UI validity alongside metrics. Keep question category runs in separate log files for comparison; do not add question text as telemetry labels. Record browser long tasks and actual render work using DevTools/React Profiler for a representative long conversation.
+
+## Budgets (targets, not measured claims)
+
+| Metric | Target |
+| --- | --- |
+| Warm game navigation | <100 ms |
+| Send-to-feedback | <50 ms |
+| First visible token, simple answer | near 1 s when provider allows |
+| Simple grounded question | one generation round after #43 |
+| Stream body size | linear with answer size after #37 |
+
+Actual live baseline must be captured in a configured staging deployment using the above procedure before claiming a performance improvement. Local tests and builds do not exercise deployed inference or production query latency.

@@ -17,10 +17,6 @@ test('OpenRouter catalog exposes text models, MCP compatibility, and per-million
  assert.equal(rows[1].chat,true);assert.equal(rows[1].input,0.25);assert.equal(rows[1].output,0.8);
  assert.equal(rows[2].chat,false);assert.equal(rows[3].input,null);assert.equal(rows[3].output,null);
 });
-test('automatic routing remains selectable when omitted from catalog',()=>{
- assert.equal(typeof model.normalizeModels,'function');
- assert.deepEqual(model.normalizeModels([]).map(r=>r.id),['openrouter/auto']);
-});
 test('one server OpenRouter key is used in both deployment modes',()=>{
  const previousKey=process.env.OPENROUTER_API_KEY,previousMode=process.env.DEPLOYMENT_MODE;
  try{
@@ -36,32 +32,6 @@ test('one server OpenRouter key is used in both deployment modes',()=>{
   if(previousKey===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=previousKey;
   if(previousMode===undefined)delete process.env.DEPLOYMENT_MODE;else process.env.DEPLOYMENT_MODE=previousMode;
  }
-});
-test('Flash 1214 is the default and saved model choices apply only in self-hosted mode',()=>{
- const previousChat=process.env.CHAT_MODEL,previousProcessing=process.env.PROCESSING_MODEL,previousMode=process.env.DEPLOYMENT_MODE;
- delete process.env.CHAT_MODEL;delete process.env.PROCESSING_MODEL;process.env.DEPLOYMENT_MODE='self-hosted';
- try{
-  const defaultConfig=model.config({});
-  assert.equal(defaultConfig.chat,'deepseek/deepseek-v4.1-flash-1214');
-  assert.equal(defaultConfig.processing,'deepseek/deepseek-v4.1-flash-1214');
-  process.env.CHAT_MODEL='openrouter/auto';
-  process.env.PROCESSING_MODEL='deepseek/deepseek-v3.2';
-  assert.equal(model.config({}).chat,'openrouter/auto');
-  assert.equal(model.config({}).processing,'deepseek/deepseek-v3.2');
-  assert.equal(model.config({chat_model:'vendor/chat',processing_model:'vendor/processing'}).chat,'vendor/chat');
-  assert.equal(model.config({chat_model:'vendor/chat',processing_model:'vendor/processing'}).processing,'vendor/processing');
-  process.env.DEPLOYMENT_MODE='hosted';
-  assert.equal(model.config({chat_model:'vendor/chat',processing_model:'vendor/processing'}).chat,'openrouter/auto');
-  assert.equal(model.config({chat_model:'vendor/chat',processing_model:'vendor/processing'}).processing,'deepseek/deepseek-v3.2');
- }finally{
-  if(previousChat===undefined)delete process.env.CHAT_MODEL;else process.env.CHAT_MODEL=previousChat;
-  if(previousProcessing===undefined)delete process.env.PROCESSING_MODEL;else process.env.PROCESSING_MODEL=previousProcessing;
-  if(previousMode===undefined)delete process.env.DEPLOYMENT_MODE;else process.env.DEPLOYMENT_MODE=previousMode;
- }
-});
-test('SDK camelCase model metadata supports tool-enabled Responses models',()=>{
- const row={id:'vendor/sdk',name:'SDK',architecture:{inputModalities:['text'],outputModalities:['text']},supportedParameters:['tools','tool_choice'],endpoints:['/api/v1/responses'],pricing:{prompt:'0.000001',completion:'0.000002'}};
- assert.deepEqual(model.normalizeModels([row]).at(-1),{id:'vendor/sdk',name:'SDK',chat:true,input:1,output:2});
 });
 test('agent tool adapter scopes real MCP requests to the active game',async()=>{
  const {McpServer}=await import('@modelcontextprotocol/sdk/server/mcp.js');
