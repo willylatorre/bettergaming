@@ -59,6 +59,8 @@ npm run build
 npm start
 ```
 
+To add BetterGaming to an iPhone Home Screen without an Apple Developer account, follow the [iPhone install guide](docs/iphone-install.md). The native Expo preview lives in [mobile/](mobile/README.md) and requires separate signing and device setup.
+
 The server handles the built React app and API on port 3000. The public landing is at `/`, the self-host vs hosted pricing page at `/pricing`, community knowledge at `/games`, and the private companion at `/app`. Public game pages keep reading, sources and exports open without an account; their chat CTA sends visitors to `/sign-in` and returns them to the game afterward. MCP OAuth uses the existing `/sign-in` and `/consent` routes. To iterate on the frontend, use `npx vite` in another terminal. Better Auth automatically migrates its schema and bootstraps the configured administrator on first launch. Public sign-up is disabled; password changes are not yet exposed in the UI.
 
 ## Coolify
