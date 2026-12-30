@@ -1,0 +1,118 @@
+name: Correct personal commit attribution
+on:
+  push:
+    branches: [maintenance/correct-four-commit-authors]
+permissions:
+  contents: write
+jobs:
+  rewrite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify and rewrite commit metadata
+        env:
+          KNOWN_COMMITS: "cc420d05be0305938acc83293371924c3168746a b2ce156eb9ea28aec5169ca76901c9f9a1e1a0e4 67ff78a6ab2923ab80ff4c8544521cd20367556b 50225f32fbe7aaee65e4128b26b7a03b6bc3e1a8 beabc1428ba4915e9812f3518886c1eebb7931e6 c0588bba26cf6b1e430ef479d4882d696d2cd979 d01f576a791759fcd1557286b3667c780c78242c 96be9e4a4b9ee1b12f2e15860a0842af61481607 ee9e5e6d54318c858f7fbda8ce3196528ca848ff a8788b5768aa8db8209e9d67b9773377f8f7494a cd10b614dfd7116346482bc6572c8b124f8507e3 a8dc7b2d7301cb835e2f1a80c89ee2ccd8e12982 ae2336ef984a617f7e194606c7312912e36cf403 832802ac4e8db378f4e8a62312441ccf3d2a38ea d7fd17fde81a31892ef78a6371274a87baa6bab9 6f000ea3607e142e113ddd3474adeca7f8aa886e b27ed8b6de6b38d168a6258656dc940d0d3fee19 68b74ef9033e584b83e46e1168b6c1dc6336c66f 973835624cdae409b6953f25fedd0f052aa66184 a75592d26ce4181dff2dcc5f7370067fcf94221a"
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          def git(*args, data=None):
+              return subprocess.check_output(["git", *args], input=data)
+          def raw(sha):
+              return git("cat-file", "commit", sha)
+          def parse(data):
+              head, msg = data.split(b"\n\n", 1)
+              fields = []
+              for line in head.split(b"\n"):
+                  if line.startswith(b" "):
+                      fields[-1] += b"\n" + line
+                  else:
+                      fields.append(line)
+              return fields, msg
+          def ident(line):
+              m = re.fullmatch(rb"(author|committer) (.*) <([^<>]*)> ([-0-9]+ [+-][0-9]{4})", line)
+              if not m:
+                  raise ValueError("Unexpected identity header")
+              return m
+          def refs():
+              return {ref:sha for sha,ref in (l.split("\t") for l in git("ls-remote","--refs","origin","refs/heads/*","refs/tags/*").decode().splitlines())}
+          temp = "refs/heads/maintenance/correct-four-commit-authors"
+          known = os.environ["KNOWN_COMMITS"].split()
+          before = refs()
+          assert before[temp] == os.environ["GITHUB_SHA"], "Maintenance ref changed"
+          subprocess.check_call(["git","fetch","--prune","origin","+refs/heads/*:refs/remotes/origin/*","+refs/tags/*:refs/tags/*"])
+          assert refs() == before, "Refs changed during fetch"
+          target = b"adri.latorre@gmail.com"
+          old_emails = set()
+          for sha in known:
+              for field in parse(raw(sha))[0]:
+                  if field.startswith((b"author ", b"committer ")):
+                      old_emails.add(ident(field).group(3).lower())
+          assert target not in old_emails
+          def bad(email):
+              email = email.lower()
+              return email in old_emails or (email.endswith(b"@users.noreply.github.com") and b"adrian-revvity" in email)
+          heads = {r:s for r,s in before.items() if r.startswith("refs/heads/") and r != temp}
+          assert "refs/heads/main" in heads
+          # Include tags in discovery, but do not modify a tag until verified safe.
+          tags = {}
+          for ref, sha in before.items():
+              if ref.startswith("refs/tags/"):
+                  try:
+                      tags[ref] = git("rev-parse", sha+"^{commit}").decode().strip()
+                  except subprocess.CalledProcessError:
+                      pass
+          tips = sorted(set([*heads.values(), *tags.values()]))
+          order = git("rev-list","--reverse","--topo-order",*tips).decode().splitlines()
+          mapping, corrected, signatures = {}, set(), 0
+          for sha in order:
+              original, msg = parse(raw(sha))
+              updated = []
+              for field in original:
+                  new = field
+                  if field.startswith(b"parent "):
+                      new = b"parent "+mapping[field[7:].decode()].encode()
+                  elif field.startswith((b"author ",b"committer ")):
+                      m = ident(field)
+                      if bad(m.group(3)):
+                          new = m.group(1)+b" willylatorre <"+target+b"> "+m.group(4)
+                          corrected.add(sha)
+                  updated.append(new)
+              if updated == original:
+                  mapping[sha] = sha
+                  continue
+              clean = [f for f in updated if not f.startswith((b"gpgsig ",b"gpgsig-sha256 ",b"mergetag "))]
+              signatures += len(updated)-len(clean)
+              new = git("hash-object","-w","-t","commit","--stdin",data=b"\n".join(clean)+b"\n\n"+msg).decode().strip()
+              assert parse(raw(new)) == (clean,msg), "Commit serialization changed"
+              mapping[sha] = new
+          assert set(known) <= corrected, "Not every known incorrect commit was corrected"
+          for ref,tip in tags.items():
+              assert mapping[tip]==tip, "An affected tag requires separate handling: "+ref
+          for sha in set(mapping.values()):
+              for field in parse(raw(sha))[0]:
+                  if field.startswith((b"author ",b"committer ")):
+                      assert not bad(ident(field).group(3)), "Incorrect identity remains"
+          after = {r:mapping[s] for r,s in heads.items()}
+          for ref,old in heads.items():
+              new = after[ref]
+              assert git("rev-parse",old+"^{tree}")==git("rev-parse",new+"^{tree}"),"Tree differs"
+              assert git("rev-list","--count",old)==git("rev-list","--count",new),"Commit count differs"
+              assert git("diff","--stat",old,new)==b"", "Content differs"
+          changed = {r:s for r,s in after.items() if s!=heads[r]}
+          assert changed
+          print(f"Verified {len(corrected)} corrected commits, {len(changed)} branches, and identical branch contents. {signatures} signature headers invalidated by changed commit hashes.",flush=True)
+          assert refs()==before,"Concurrent changes; no refs updated"
+          leases = ["--force-with-lease="+r+":"+heads[r] for r in changed]
+          specs = [s+":"+r for r,s in changed.items()]
+          leases.append("--force-with-lease="+temp+":"+before[temp])
+          specs.append(":"+temp)
+          subprocess.check_call(["git","push","--atomic",*leases,"origin",*specs])
+          final = refs()
+          assert temp not in final
+          for ref,sha in after.items():
+              assert final.get(ref)==sha, "Unexpected ref after push: "+ref
+          print("All branch heads independently verified against remote; maintenance branch removed.",flush=True)
+          PY
