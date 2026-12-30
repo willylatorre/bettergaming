@@ -20,7 +20,7 @@ export const logoSchema=z.string().max(450000).refine(s=>!s||/^data:image\/(png|
 export const linkSchema=z.object({url:z.url().max(2000).refine(u=>!!normalizeSource({url:u},'web'),'Use a public HTTPS link'),title:z.string().trim().min(1).max(250)});
 export async function getVisibleGame(id,player,sql=query){return (await sql('SELECT g.* FROM games g WHERE g.id=$2 AND '+visibleGames,[player??null,id])).rows[0];}
 export async function getVisibleGameWithMembership(id,player,sql=query){return (await sql('SELECT g.*,EXISTS(SELECT 1 FROM player_games pg WHERE pg.player_id=$1 AND pg.game_id=g.id) AS in_library FROM games g WHERE g.id=$2 AND '+visibleGames,[player,id])).rows[0];}
-export async function transaction(fn){const c=await db.connect(),sql=(...args)=>measureQuery(()=>c.query(...args));try{await sql('BEGIN');const result=await fn(sql);await sql('COMMIT');return result;}catch(e){await sql('ROLLBACK');throw e;}finally{c.release();}}
+export async function transaction(fn){const c=await db.connect(),sql=(...args)=>measureQuery(()=>c.query(...args));let broken=false;try{await sql('BEGIN');const result=await fn(sql);await sql('COMMIT');return result;}catch(e){try{await sql('ROLLBACK');}catch{broken=true;}throw e;}finally{c.release(broken);}}
 const failure=(msg,status=409)=>Object.assign(Error(msg),{status});
 // Serialize community creation and promotion to prevent competing submissions
 // for the same title. Pending games belonging to others are never exposed.

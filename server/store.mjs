@@ -1,13 +1,15 @@
 import {communityGitEnabled,syncCommunityGit} from './community-git.mjs';
 import {replaceDocumentSections} from './document-sections.mjs';
 import pg from 'pg';
+import {warnBackground} from './background.mjs';
 import {measureQuery} from './performance.mjs';
 import {checkJobAdmission} from './job-limits.mjs';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import {invalidateGameKnowledge} from './knowledge-cache.mjs';
 const poolMax=Number(process.env.DATABASE_POOL_MAX);
-export const db=new pg.Pool({connectionString:process.env.DATABASE_URL,...(Number.isFinite(poolMax)&&poolMax>=1?{max:Math.floor(poolMax)}:{max:20})});
+export const db=new pg.Pool({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:5000,...(Number.isFinite(poolMax)&&poolMax>=1?{max:Math.floor(poolMax)}:{max:20})});
+db.on('error',()=>warnBackground('Idle database connection lost; pool will reconnect'));
 export const query=(sql,values=[])=>measureQuery(()=>db.query(sql,values));
 export async function init(){
  await query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));

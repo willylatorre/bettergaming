@@ -237,32 +237,19 @@ export async function loadChatContext(playerId,gameId,question,sql=query,limits=
 }
 export async function listActiveMemoryItems(playerId,gameId,sql=query){return activeItems(sql,playerId,gameId);}
 
-export async function applyMemoryExtraction({ playerId, gameId, expectedRevision, operations, userMessageId }) {
-  const client = await db.connect();
-  try {
-    await client.query('BEGIN');
-    const sql = client.query.bind(client);
-    const old = await lockPlayerGame(sql, playerId, gameId);
-    const message = (await sql("SELECT id,content FROM messages WHERE id=$1 AND player_id=$2 AND game_id=$3 AND role='user'", [userMessageId, playerId, gameId])).rows[0];
-    if (!message) throw failure('Source user message is missing or out of scope.');
-    if (memoryWasReset(old.memory_reset_message_id,message.id)){await client.query('COMMIT');return {saved:false,noop:true,reset:true};}
-    if (expectedRevision !== undefined && expectedRevision !== null && Number(old.memory_revision) !== Number(expectedRevision)) throw failure('Memory changed during extraction; review or retry.',409);
-    const items = await activeItems(sql, playerId, gameId);
-    const actions = planMemoryOperations({ operations, items, userMessage: message.content, sourceMessageId: message.id });
-    if (!actions.length) {
-      await client.query('COMMIT');
-      return { saved: false, noop: true };
-    }
-    await applyActions(sql, playerId, gameId, actions, 'extractor');
-    const summary = await commitSummary(sql, playerId, gameId);
-    await client.query('COMMIT');
-    return { saved: true, summary };
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
+// The caller owns the transaction and locks the job attempt before this write.
+export async function applyMemoryExtraction(sql,{ playerId, gameId, expectedRevision, operations, userMessageId }) {
+  const old = await lockPlayerGame(sql, playerId, gameId);
+  const message = (await sql("SELECT id,content FROM messages WHERE id=$1 AND player_id=$2 AND game_id=$3 AND role='user'", [userMessageId, playerId, gameId])).rows[0];
+  if (!message) throw failure('Source user message is missing or out of scope.');
+  if (memoryWasReset(old.memory_reset_message_id,message.id))return {saved:false,noop:true,reset:true};
+  if (expectedRevision !== undefined && expectedRevision !== null && Number(old.memory_revision) !== Number(expectedRevision)) throw failure('Memory changed during extraction; review or retry.',409);
+  const items = await activeItems(sql, playerId, gameId);
+  const actions = planMemoryOperations({ operations, items, userMessage: message.content, sourceMessageId: message.id });
+  if (!actions.length)return { saved: false, noop: true };
+  await applyActions(sql, playerId, gameId, actions, 'extractor');
+  const summary = await commitSummary(sql, playerId, gameId);
+  return { saved: true, summary };
 }
 
 export async function addManualMemoryItem(playerId, gameId, { kind, content, evidence = null }) {
