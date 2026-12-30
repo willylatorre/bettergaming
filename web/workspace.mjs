@@ -30,3 +30,9 @@ export function putGameState(states,game,value){
 export function toChatMessages(messages=[]){
  return (messages||[]).map((m,i)=>({id:String(m.id??i),role:m.role,parts:[{type:'text',text:m.content},...(m.ui?[{type:'data-ui',data:m.ui}]:[]),...(m.live_sources?.length?[{type:'data-sources',data:m.live_sources}]:[])]}));
 }
+
+// A live assistant message can contain abandoned tool-turn text parts. Persisted
+// messages contain one text part. Never concatenate attempts.
+export function chatMessageText(message){
+ return message.parts.findLast(p=>p.type==='text')?.text||'';
+}

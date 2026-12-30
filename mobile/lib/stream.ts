@@ -1,8 +1,8 @@
 // The backend sends AI SDK UI-message SSE. Only literal text is consumed here.
-export type StreamView={draft:string;answer:string;tool:string;done:boolean;error:string};
+export type StreamView={answer:string;tool:string;done:boolean;error:string};
 export class ChatStream {
  private pending='';
- private view:StreamView={draft:'',answer:'',tool:'',done:false,error:''};
+ private view:StreamView={answer:'',tool:'',done:false,error:''};
  private readonly update:(state:StreamView)=>void;
  constructor(update:(state:StreamView)=>void){this.update=update;}
  push(chunk:string) {
@@ -15,7 +15,7 @@ export class ChatStream {
    const payload=frame.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n');
    if(!payload||payload==='[DONE]')continue;
    let item:Record<string,any>;try{item=JSON.parse(payload)}catch{continue}
-   if(item.type==='data-draft'&&typeof item.data?.text==='string')this.view.draft=item.data.text;
+   if(item.type==='text-start')this.view.answer='';
    if(item.type==='text-delta'&&typeof item.delta==='string')this.view.answer+=item.delta;
    if(item.type==='data-status'&&typeof item.data?.tool==='string')this.view.tool=item.data.tool;
    if(item.type==='error')this.view.error=typeof item.errorText==='string'?item.errorText:'Unable to complete the answer.';
