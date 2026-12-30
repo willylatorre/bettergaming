@@ -20,7 +20,7 @@ import {youtubeJobs} from './youtube-jobs.mjs';
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
 import {clientAddress,networkBucket,enforceRate,cleanRateLimits,reserveChatLease,releaseChatLease} from './rate-limits.mjs';
-import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,storedMemoryContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory} from './memory-items.mjs';
+import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,storedMemoryContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory,clearPlayerMemory,contextualChatHistory} from './memory-items.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,voteProposal,reviewProposal} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
@@ -148,6 +148,12 @@ const server=createServer(async(req,res)=>{
   const {id}=z.object({id:z.uuid()}).parse(await body(req));
   return json(res,202,await requestHubRemoval(p.id,gameIdSchema.parse(hubRemoval[1]),id));
  }
+ const clearMemoryRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/memory\/clear$/);
+ if(clearMemoryRoute&&method==='POST'){
+  const game=gameIdSchema.parse(clearMemoryRoute[1]),record=await getVisibleGame(game,p.id);if(!record)return json(res,404,{error:'Game not found'});
+  z.object({confirm:z.literal(true)}).parse(await body(req));await ensurePlayerGame(p.id,game);
+  return json(res,200,await clearPlayerMemory(p.id,game));
+ }
  const memoryItemsRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/memory\/items(?:\/([a-f0-9-]{36}))?$/);
  if(memoryItemsRoute){
   const game=gameIdSchema.parse(memoryItemsRoute[1]),itemId=memoryItemsRoute[2],gameRecord=await getVisibleGame(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});await ensurePlayerGame(p.id,game);
@@ -186,7 +192,7 @@ const server=createServer(async(req,res)=>{
   if(action==='chat'&&method==='POST'){
    const i=z.object({message:z.string().trim().min(1).max(12000),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
    let lease;
-   try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceRate('chatDaily',p.id);await enforceRate('chatGlobalDaily','global');await reserveChat(p,game,i.requestId);const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const history=(await query('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 20',[p.id,game])).rows.reverse();
+   try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceRate('chatDaily',p.id);await enforceRate('chatGlobalDaily','global');await reserveChat(p,game,i.requestId);const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const history=await contextualChatHistory(p.id,game);
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
    res.once('close',onClose);if(res.destroyed)abort.abort();
    let providerWork;
