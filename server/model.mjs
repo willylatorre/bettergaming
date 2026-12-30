@@ -1,5 +1,6 @@
 import { OpenRouter } from '@openrouter/sdk';
 import {markPerf,countModelTurn,countToolCall,recordUsage} from './performance.mjs';
+import {createProseEmitter} from './chat-stream.mjs';
 import { callModel,tool,stepCountIs,maxCost } from '@openrouter/agent';
 import { z } from 'zod';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -123,16 +124,12 @@ export async function chat({c,game,gameTitle=game,history,mem,emit,signal,player
    signal:signal?AbortSignal.any([signal,AbortSignal.timeout(180000)]):AbortSignal.timeout(180000),
    toolTimeoutMs:30000,strictFinalResponse:true
   },{timeoutMs:180000});
-  let text='',emitted=0;
+  const newProse=()=>createProseEmitter(text=>{markPerf('draft_first_token');emit({type:'delta',text});});
+  let prose=newProse();
   for await(const event of result.getFullResponsesStream()){
    if(event.type.startsWith('response.'))markPerf('provider_first_event');
-   if(event.type==='turn.start'){countModelTurn();text='';emitted=0;emit({type:'reset'});}
-   if(event.type==='response.output_text.delta'){
-    markPerf('provider_first_token');text+=event.delta;
-    const fence=text.indexOf('```bettergaming-ui');
-    const safe=fence>=0?text.slice(0,fence):text.slice(0,Math.max(0,text.length-24));
-    if(safe.length>emitted){markPerf('draft_first_token');emit({type:'delta',text:safe.slice(emitted)});emitted=safe.length;}
-   }
+   if(event.type==='turn.start'){countModelTurn();prose=newProse();emit({type:'reset'});}
+   if(event.type==='response.output_text.delta'){markPerf('provider_first_token');prose(event.delta);}
   }
   const finalText=await result.getText();
   if(!finalText.trim())throw Error('Model returned no answer.');
