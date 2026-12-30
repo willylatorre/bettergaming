@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {answerContext} from './ui.mjs';
 import { db, query } from './store.mjs';
 import {memoryRetrievalLimits,memorySearchQuery,boundMemoryContext,MEMORY_CANDIDATES_SQL} from './memory-retrieval.mjs';
+import {hybridMemory} from './memory-vector.mjs';
 
 export const MEMORY_KINDS = ['progress', 'goal', 'preference', 'question_topic', 'decision'];
 export const MEMORY_OPERATIONS = ['ADD', 'UPDATE', 'SUPERSEDE', 'NOOP'];
@@ -218,13 +219,14 @@ export async function loadChatContext(playerId,gameId,question,sql=query,limits=
   COALESCE((SELECT jsonb_agg(jsonb_build_object('role',h.role,'content',h.content,'ui',h.ui) ORDER BY h.id)
    FROM (SELECT id,role,content,CASE WHEN content='' THEN ui ELSE NULL END AS ui FROM messages
     WHERE player_id=$1 AND game_id=$2 AND id>pg.memory_reset_message_id ORDER BY id DESC LIMIT 20) h),'[]'::jsonb) AS history,
-  COALESCE((SELECT jsonb_agg(jsonb_build_object('kind',mi.kind,'content',mi.content,'evidence',mi.evidence,'edited_by',mi.edited_by,'status',mi.status) ORDER BY mi.tier,mi.relevance DESC,mi.updated_at DESC,mi.id)
+  COALESCE((SELECT jsonb_agg(jsonb_build_object('id',mi.id,'tier',mi.tier,'updated_at',mi.updated_at,'kind',mi.kind,'content',mi.content,'evidence',mi.evidence,'edited_by',mi.edited_by,'status',mi.status) ORDER BY mi.tier,mi.relevance DESC,mi.updated_at DESC,mi.id)
    FROM candidates mi),'[]'::jsonb) AS items,
   COALESCE((SELECT jsonb_agg(jsonb_build_object('url',h.url,'title',h.title) ORDER BY h.created_at,h.id)
    FROM (SELECT id,url,title,created_at FROM knowledge_hubs WHERE game_id=$2 ORDER BY created_at,id LIMIT 10) h),'[]'::jsonb) AS hubs
  FROM player_games pg WHERE pg.player_id=$1 AND pg.game_id=$2`,[playerId,gameId,memorySearchQuery(question),limits.maxItems,limits.recentItems]);
  if(!row)throw failure('Game not found',404);
- return {history:row.history.map(({role,content,ui})=>({role,content:answerContext(content,ui)})),mem:boundMemoryContext(buildMemoryContext({progress:row.progress,items:row.items}),limits),hubs:row.hubs};
+ const ranked=await hybridMemory({playerId,gameId,question,progress:row.progress,lexical:row.items,sql,limits});
+ return {history:row.history.map(({role,content,ui})=>({role,content:answerContext(content,ui)})),mem:boundMemoryContext(buildMemoryContext(ranked),limits),hubs:row.hubs};
 }
 export async function listActiveMemoryItems(playerId,gameId,sql=query){return activeItems(sql,playerId,gameId);}
 
