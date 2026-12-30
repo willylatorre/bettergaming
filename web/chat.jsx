@@ -1,0 +1,94 @@
+import React,{Activity,memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {Gamepad2,Sparkles,ArrowRight,LoaderCircle,Send} from 'lucide-react';
+import {useChat} from '@ai-sdk/react';
+import {DefaultChatTransport} from 'ai';
+import {Markdown} from './markdown.jsx';
+import {LiveSources} from './live-sources.jsx';
+import {api} from './api.mjs';
+import {toChatMessages,chatMessageText} from './workspace.mjs';
+import {beginPerf,captureTrace,perfPaint,finishPerf} from './performance.mjs';
+
+const GameUI=React.lazy(()=>import('./game-ui.jsx').then(module=>({default:module.Generative})));
+const Generative=memo(function Generative({ui}){return ui?<React.Suspense fallback={null}><GameUI ui={ui}/></React.Suspense>:null;});
+const MessageMarkdown=memo(Markdown);
+const EMPTY_SET=new Set();
+const SUGGESTIONS=['What should I prioritize at my current chapter?','Help me optimize my party and leveling.','What useful items can I obtain now?','Explain the core combat mechanics.'];
+
+// The SDK replaces only the active message while streaming. Completed rows
+// keep stable text and UI props, even if source state changes.
+const MessageRow=memo(function MessageRow({role,text,ui,sources,saved,pendingSources,canSave,scope,onSave}){
+ return <div className={'message '+role}>{role==='assistant'&&<div className="assistant-avatar"><Sparkles size={18}/></div>}<div className="message-body"><MessageMarkdown>{text||' '}</MessageMarkdown><Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}</div></div>;
+});
+
+// Only the composer subscribes to the draft. Typing cannot render the transcript.
+const Composer=memo(function Composer({title,busy,error,onSend}){
+ const [prompt,setPrompt]=useState(''),form=useRef(null);
+ function submit(e){e.preventDefault();if(onSend(prompt))setPrompt('');}
+ return <div className="composer-wrap">{error&&<div className="error">{error.message}</div>}<form ref={form} className="composer" onSubmit={submit}><textarea rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={'Ask about '+title+'…'} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();form.current.requestSubmit()}}}/><div className="composer-bottom"><span><Sparkles size={14}/> Game knowledge connected</span><button className="send" type="submit" disabled={busy||!prompt.trim()} aria-label="Send message"><Send size={18}/></button></div></form><small>Answers can be incomplete. Verify game-changing decisions with sources.</small></div>;
+});
+
+const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSources,canSave,onSave,onSend,busy,tool,follow,sendVersion}){
+ const scroll=useRef(null),content=useRef(null),position=useRef(0),seenSend=useRef(sendVersion);
+ const pin=()=>{const el=scroll.current;if(el)el.scrollTop=el.scrollHeight;};
+ // Activity restores layout effects when visible again. Never scroll an invisible
+ // chat, and restore an earlier reading position when switching games.
+ useLayoutEffect(()=>{
+  const el=scroll.current;if(!el)return;
+  if(follow.current)pin();else el.scrollTop=position.current;
+  const observer=new ResizeObserver(()=>{if(follow.current)pin();});
+  if(content.current)observer.observe(content.current);
+  return()=>observer.disconnect();
+ },[follow]);
+ useLayoutEffect(()=>{
+  if(seenSend.current!==sendVersion){seenSend.current=sendVersion;follow.current=true;}
+  if(follow.current)pin();
+ },[messages,tool,busy,sendVersion,follow]);
+ function onScroll(){
+  const el=scroll.current;if(!el||!el.clientHeight)return;
+  position.current=el.scrollTop;
+  follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<=96;
+ }
+ return <div ref={scroll} className="chat-scroll" onScroll={onScroll}><div ref={content}>{messages.length===0?<div className="welcome"><div className="game-emblem"><Gamepad2 size={40}/></div><div className="eyebrow">YOUR GAME COMPANION</div><h1>Ready to chat?</h1><p>Ask anything about {title}. I'll use the game knowledge and your progress to help you find the next move.</p><div className="suggestions">{SUGGESTIONS.map(s=><button key={s} onClick={()=>onSend(s)}>{s}<ArrowRight size={17}/></button>)}</div></div>:<div className="messages">{messages.map(m=>{
+  const sources=m.parts.find(p=>p.type==='data-sources')?.data;
+  return <MessageRow key={m.id} role={m.role} text={chatMessageText(m)} ui={m.parts.find(p=>p.type==='data-ui')?.data} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave}/>;
+ })}{busy&&<div className="activity"><LoaderCircle size={15} className="spin"/>{tool?'Searching '+tool+'…':'Thinking…'}</div>}</div>}</div></div>;
+});
+
+export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visible}){
+ const [saved,setSaved]=useState(()=>new Set(state.savedSources||[])),[pendingSources,setPendingSources]=useState(()=>new Set(state.pendingSources||[]));
+ useEffect(()=>{setSaved(new Set(state.savedSources||[]));setPendingSources(new Set(state.pendingSources||[]));},[state.savedSources,state.pendingSources]);
+ const saveSource=useCallback(async source=>{try{const r=await api('/api/games/'+game.id+'/sources',{id:source.id});if(r.status==='review')setPendingSources(old=>new Set(old).add(source.url));else setSaved(old=>new Set(old).add(source.url));notify(r.status==='review'?'Submitted for community review':'Source saved to knowledge');}catch(e){notify(e.message);}},[game.id,notify]);
+ const [tool,setTool]=useState(''),[sendVersion,setSendVersion]=useState(0),chatVersion=useRef(0),chatPerf=useRef(null),follow=useRef(true),sending=useRef(false);
+ const initialMessages=useMemo(()=>toChatMessages(state.messages),[state.messages]);
+ const [transport]=useState(()=>new DefaultChatTransport({
+  api:'/api/games/'+game.id+'/chat',
+  fetch:async(...args)=>{const trace=chatPerf.current,response=await fetch(...args);captureTrace(trace,response);return response;},
+  prepareSendMessagesRequest:({messages})=>({body:{message:messages.at(-1).parts.filter(p=>p.type==='text').map(p=>p.text).join(''),requestId:crypto.randomUUID()}})
+ }));
+ const {messages,sendMessage,status,error,clearError,setMessages}=useChat({
+  id:game.id,transport,experimental_throttle:32,messages:initialMessages,
+  onData:part=>{if(part.type==='data-status')setTool(part.data.tool.replaceAll('_',' '));if(part.type==='data-sources'){
+   const pending=part.data.filter(s=>s.origin==='pending').map(s=>s.url),stored=part.data.filter(s=>s.origin==='saved').map(s=>s.url);
+   if(pending.length)setPendingSources(old=>new Set([...old,...pending]));if(stored.length)setSaved(old=>new Set([...old,...stored]));
+  }},
+  onFinish:()=>{setTool('');void reconcile();},onError:()=>{setTool('');void reconcile();}
+ });
+ const busy=status==='submitted'||status==='streaming';
+ useEffect(()=>{
+  const trace=chatPerf.current;if(!trace)return;
+  trace.commits++;
+  if(busy){trace.busySeen=true;if(visible)perfPaint(trace,'feedbackMs');}
+  if(trace.busySeen&&visible){const last=messages.at(-1);if(last?.role==='assistant'&&chatMessageText(last).trim())perfPaint(trace,'firstVisibleTokenMs');}
+  if(!busy&&trace.busySeen){finishPerf(trace,status==='error'?'error':'complete');chatPerf.current=null;}
+ });
+ async function reconcile(){const version=chatVersion.current,value=await onRefresh(game.id);if(value&&(!value.gameId||value.gameId===game.id)&&version===chatVersion.current)setMessages(toChatMessages(value.messages));}
+ const send=useCallback(question=>{
+  const q=question.trim();if(!q||busy||sending.current)return false;
+  sending.current=true;chatVersion.current++;chatPerf.current=beginPerf('chat-client');follow.current=true;setSendVersion(v=>v+1);setTool('');clearError();
+  void sendMessage({text:q}).catch(e=>{finishPerf(chatPerf.current,'error');chatPerf.current=null;notify(e.message);}).finally(()=>{sending.current=false;});
+  return true;
+ },[busy,clearError,sendMessage,notify]);
+ // Keep the SDK controller subscribed outside Activity. Hidden presentation
+ // trees preserve drafts and checklist state but don't run layout effects.
+ return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} busy={busy} tool={tool} follow={follow} sendVersion={sendVersion}/><Composer title={game.title} busy={busy} error={error} onSend={send}/></Activity></div>;
+});
