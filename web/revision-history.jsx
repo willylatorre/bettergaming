@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {History,RotateCcw} from 'lucide-react';
-import {TextDiff} from './community.jsx';
+import {TextDiff} from './text-diff.jsx';
 
 export function RevisionHistory({api,game,doc,notify,onRestored}){
  const [history,setHistory]=useState(null),[selected,setSelected]=useState(null),[reason,setReason]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Check, ExternalLink, GitPullRequest, Save, Send, Sparkles, ThumbsDown, ThumbsUp, X } from 'lucide-react';
-import { Header } from './landing.jsx';
+import { Header } from './public-header.jsx';
 import { api } from './api.mjs';
 import { lineDiff } from './diff.mjs';
 import { signInUrl } from './routes.mjs';
 import {approvalRatio,rankedContributions} from './contribution-ranking.mjs';
+import './catalog.css';
 import './contributions-table.css';
 
 const MarkdownEditor = React.lazy(() => import('./markdown-editor.jsx').then(module => ({ default: module.MarkdownEditor })));

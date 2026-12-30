@@ -68,3 +68,5 @@
 @media(max-width:460px){.workspace-menu-label,.workspace-header-scope>span{display:none}.workspace-header-context .game-logo{width:31px;height:31px}.workspace-header-context small{font-size:11px}.workspace-header-scope{gap:0}.workspace-menu-trigger{width:42px;justify-content:center}.workspace-mobile-tabs{padding-inline:8px}}
 /* Dialogs may render outside the catalog/studio theme container. */
 .navigation-drawer{--bg-ink:#f1f2eb;--bg-soft:#a7aca5;--bg-line:#313730;--bg-accent:#c5fa72}
+
+.workspace-promote{margin-top:6px;border-top:1px solid var(--border)!important;color:var(--muted)}

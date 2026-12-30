@@ -56,5 +56,4 @@
 .game-add-form .game-add-back{align-self:flex-start}
 .game-add-form .game-add-confirm{display:flex;align-items:flex-start;gap:10px;line-height:1.5}
 .game-add-confirm input[type=checkbox]{width:18px;height:18px;flex:none;margin:2px 0 0;accent-color:var(--lime)}
-.workspace-promote{margin-top:6px;border-top:1px solid var(--border)!important;color:var(--muted)}
 @media(max-width:600px){.game-add-form .scope-options{grid-template-columns:1fr}.game-add-missing button{width:100%}.game-add-preview>button{width:100%}}

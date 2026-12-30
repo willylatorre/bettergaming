@@ -1,0 +1,4 @@
+.bg-mark{display:grid;grid-template-columns:repeat(2,8px);grid-template-rows:repeat(2,8px);gap:3px;flex-shrink:0;width:31px;height:31px;padding:6px;border-radius:7px;background:var(--bg-accent);transform:rotate(-9deg)}
+.bg-mark span{background:#17200e;border-radius:1px}
+.bg-mark span:first-child{grid-row:span 2}
+@media(max-width:580px){.bg-mark{scale:.9}}
