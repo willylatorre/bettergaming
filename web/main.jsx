@@ -7,6 +7,7 @@ import {PlayerMemory} from './player-memory.jsx';
 import {GameLogo,GameForm,PublicLibraryPage,CommunityDashboard} from './community.jsx';
 import {SubmissionsPage} from './contributions.jsx';
 import {Studio} from './studio.jsx';
+import {matchingCommunityGame} from '../server/game-identity.mjs';
 import {SearchSelect} from './search-select.jsx';
 import './style.css';
 import {Landing,NotFound,Pricing,Mark} from './landing.jsx';
@@ -71,10 +72,10 @@ function SettingsPage({me,entitlement,notify,refresh}){
 }
 const gameNavViews=[['chat','Conversation',MessagesSquare],['knowledge','Knowledge',Database],['memory','Player memory',BookOpen]];
 const scopeText=g=>g.scope==='local'?'Private game':g.publication==='pending'?'Awaiting review':'Community game';
-function WorkspaceNavigation({game,games,view,go,select,prefetch,add,me,signOut}){
+function WorkspaceNavigation({game,games,view,go,select,prefetch,add,promote,communityMatch,me,signOut}){
  return <div className="workspace-navigation">
   <Brand/>
-  {game?<div className="workspace-current"><span className="workspace-label">Current game</span><div className="workspace-current-game"><GameLogo game={game}/><div><strong>{game.title}</strong><small>{scopeText(game)}</small></div></div><nav aria-label={game.title+' workspace'}>{gameNavViews.map(([id,label,Icon])=><button key={id} className={'nav '+(view===id?'active':'')} aria-current={view===id?'page':undefined} onClick={()=>go(id)}><Icon size={18}/>{label}</button>)}</nav></div>:<p className="muted workspace-no-game">Choose a game to start a conversation.</p>}
+  {game?<div className="workspace-current"><span className="workspace-label">Current game</span><div className="workspace-current-game"><GameLogo game={game}/><div><strong>{game.title}</strong><small>{scopeText(game)}</small></div></div><nav aria-label={game.title+' workspace'}>{gameNavViews.map(([id,label,Icon])=><button key={id} className={'nav '+(view===id?'active':'')} aria-current={view===id?'page':undefined} onClick={()=>go(id)}><Icon size={18}/>{label}</button>)}</nav>{game.scope==='local'&&<button className="nav workspace-promote" onClick={promote}><Globe size={17}/> {communityMatch?'Community version':'Submit to community'}</button>}</div>:<p className="muted workspace-no-game">Choose a game to start a conversation.</p>}
   <div className="workspace-games"><div className="workspace-section-title"><span>Your games</span><button className="workspace-icon-button" aria-label="Add game" onClick={add}><Plus size={18}/></button></div>
    {games.map(g=><button className={'game-nav '+(g.id===game?.id?'selected':'')} key={g.id} aria-pressed={g.id===game?.id} onPointerEnter={()=>prefetch(g.id)} onFocus={()=>prefetch(g.id)} onClick={()=>select(g.id)}><GameLogo game={g}/><span className="workspace-game-title">{g.title}<small>{g.scope==='local'?'Private':g.publication==='pending'?'Pending review':'Community'}</small></span>{g.id===game?.id&&<CheckCircle2 size={16} className="workspace-game-check"/>}</button>)}
    {!games.length&&<p className="muted workspace-no-game">Your library is empty.</p>}
@@ -93,11 +94,11 @@ function App(){
  const go=(next,id=active)=>navigate(workspaceHref(id,next));
  useEffect(()=>{const pop=()=>{setRoute(location.pathname+location.search);setAdding(false);setSidebar(false)};window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop)},[]);
  const clearSession=useCallback(()=>{
-  session.current=null;cache.reset();messageRequests.current.clear();setMe(null);setEntitlement(null);setGames([]);setStates({});setStateErrors({});setLoaded(false);setSidebar(false);
+  session.current=null;setAdding(false);cache.reset();messageRequests.current.clear();setMe(null);setEntitlement(null);setGames([]);setStates({});setStateErrors({});setLoaded(false);setSidebar(false);
  },[cache]);
  const publishCache=useCallback(()=>setStates(cache.snapshot()),[cache]);
  async function bootstrap(){
-  const owner={};session.current=owner;cache.reset();messageRequests.current.clear();setStates({});setStateErrors({});setGames([]);setLoaded(false);setMe(undefined);
+  const owner={};session.current=owner;setAdding(false);cache.reset();messageRequests.current.clear();setStates({});setStateErrors({});setGames([]);setLoaded(false);setMe(undefined);
   try{
    if(['sign-in','consent'].includes(routeForPath(location.pathname))){
     const x=await api('/api/me');if(session.current===owner)setMe(x);return x;
@@ -172,14 +173,15 @@ function App(){
  useEffect(()=>{if(loaded&&active&&selection.game!==active&&routeForPath(location.pathname)==='workspace')navigate(workspaceHref(active,view),{replace:true})},[loaded,active,selection.game,view]);
  useEffect(()=>{if(me&&active&&loaded&&['chat','memory','knowledge'].includes(view))void refreshState(active)},[active,view,me?.email,loaded,refreshState]);
  useEffect(()=>{if(me&&active&&view==='memory'&&loaded&&state)void refreshMemory(active)},[active,view,me?.email,loaded,Boolean(state),refreshMemory]);
- async function created(id){const owner=session.current;await refreshGames();if(session.current===owner){setAdding(false);go('chat',id)}}
+ async function created(id,{keepCurrent=false}={}){const owner=session.current;await refreshGames();if(session.current===owner){setAdding(false);if(!keepCurrent)go('chat',id)}}
  async function signOut(){try{await api('/api/auth/sign-out',{});clearSession()}catch(e){notify(e.message)}}
- const add=()=>{setSidebar(false);setAdding(true)};
+ const add=()=>{setSidebar(false);setAdding('add')};
+ const promote=()=>{setSidebar(false);setAdding('promote')};
  if(me===undefined)return <div className="auth-page"><LoaderCircle className="spin"/></div>;
  if(!me)return <><Login onLogin={bootstrap}/><a className="public-browse" href="/games">Browse community games</a></>;
  if(routeForPath(location.pathname)==='consent')return <Consent/>;
  if(routeForPath(location.pathname)==='sign-in')return <div className="auth-page"><LoaderCircle className="spin"/></div>;
- const blocked=entitlement?.enforced&&!entitlement.active,gameView=['chat','knowledge','memory'].includes(view),showChat=gameView&&view==='chat'&&!adding&&!blocked,nav=<WorkspaceNavigation game={game} games={library} view={view} go={go} select={id=>go(gameView?view:'chat',id)} prefetch={prefetch} add={add} me={me} signOut={signOut}/>;
+ const blocked=entitlement?.enforced&&!entitlement.active,gameView=['chat','knowledge','memory'].includes(view),showChat=gameView&&view==='chat'&&!adding&&!blocked,nav=<WorkspaceNavigation game={game} games={library} view={view} go={go} select={id=>go(gameView?view:'chat',id)} prefetch={prefetch} add={add} promote={promote} communityMatch={game?.scope==='local'?matchingCommunityGame(games,game.title):null} me={me} signOut={signOut}/>;
  const title=view==='settings'?'Settings':view==='review'?'Community review':gameNavViews.find(([id])=>id===view)?.[1]||'Conversation';
  return <div className="app workspace-app">
   {!compact&&<aside className="workspace-sidebar" aria-label="Workspace navigation">{nav}</aside>}
@@ -190,7 +192,7 @@ function App(){
     {gameView&&game&&<span className="workspace-header-scope">{game.scope==='local'?<Lock size={14}/>:<Globe size={14}/>}<span>{scopeText(game)}</span></span>}
    </header>
    {compact&&gameView&&game&&<nav className="workspace-mobile-tabs" aria-label={game.title+' views'}>{gameNavViews.map(([id,label,Icon])=><button className={view===id?'active':''} key={id} aria-current={view===id?'page':undefined} onClick={()=>go(id)}><Icon size={16}/><span>{id==='chat'?'Chat':id==='memory'?'Memory':label}</span></button>)}</nav>}
-   {blocked&&gameView?<div className="content"><div className="panel stack"><h1>Access inactive</h1><p>Your hosted companion access is not active. Public game knowledge and MCP remain free.</p><a className="secondary" href="/games">Browse community games</a></div></div>:adding?<div className="content"><GameForm api={api} notify={notify} onCreated={created} onClose={()=>setAdding(false)}/></div>:view==='review'&&me.admin?<CommunityDashboard api={api} notify={notify}/>:view==='settings'?<SettingsPage me={me} entitlement={entitlement} notify={notify} refresh={refreshMe}/>:!loaded?<div className="content" role="status"><LoaderCircle className="spin"/> Loading your games…</div>:!game?<div className="welcome"><h1>Choose a game</h1><p>Add a private game or browse community games to start your own conversation.</p><div className="actions workspace-empty-actions"><button className="primary" onClick={add}>Add a game</button><a className="secondary" href="/games">Browse games</a></div></div>:view==='knowledge'?<Studio key={active} me={me} games={games} active={active} fixedGame notify={notify} onGames={refreshGames}/>:view==='memory'&&state?<PlayerMemory key={active} game={game} state={state} notify={notify} onRefresh={()=>refreshMemory(active)}/>:!state?<div className="content" role="status">{stateErrors[active]?<><p className="error">{stateErrors[active]}</p><button className="secondary" onClick={()=>refreshState(active,{force:true})}>Retry</button></>:<><LoaderCircle className="spin"/> Loading {game.title}…</>}</div>:null}
+   {blocked&&gameView?<div className="content"><div className="panel stack"><h1>Access inactive</h1><p>Your hosted companion access is not active. Public game knowledge and MCP remain free.</p><a className="secondary" href="/games">Browse community games</a></div></div>:adding?<div className="content"><GameForm key={adding==='promote'?active:'add'} games={games} promotion={adding==='promote'?game:null} api={api} notify={notify} onCreated={created} onClose={()=>setAdding(false)}/></div>:view==='review'&&me.admin?<CommunityDashboard api={api} notify={notify}/>:view==='settings'?<SettingsPage me={me} entitlement={entitlement} notify={notify} refresh={refreshMe}/>:!loaded?<div className="content" role="status"><LoaderCircle className="spin"/> Loading your games…</div>:!game?<div className="welcome"><h1>Choose a game</h1><p>Add a private game or browse community games to start your own conversation.</p><div className="actions workspace-empty-actions"><button className="primary" onClick={add}>Add a game</button><a className="secondary" href="/games">Browse games</a></div></div>:view==='knowledge'?<Studio key={active} me={me} games={games} active={active} fixedGame notify={notify} onGames={refreshGames}/>:view==='memory'&&state?<PlayerMemory key={active} game={game} state={state} notify={notify} onRefresh={()=>refreshMemory(active)}/>:!state?<div className="content" role="status">{stateErrors[active]?<><p className="error">{stateErrors[active]}</p><button className="secondary" onClick={()=>refreshState(active,{force:true})}>Retry</button></>:<><LoaderCircle className="spin"/> Loading {game.title}…</>}</div>:null}
    {library.filter(g=>states[g.id]).map(g=><div className="workspace-chat-slot" key={g.id} hidden={!(showChat&&g.id===active)}><Chat key={cache.owner()+':'+g.id} sessionEpoch={cache.owner()} canSave={true} game={g} state={states[g.id]} visible={showChat&&g.id===active} notify={notify} onLoadMessages={loadMessages} onMemoryRefresh={refreshMemory}/></div>)}
   </main>{toast&&<div className="toast">{toast}</div>}</div>
 }
