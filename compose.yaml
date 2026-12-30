@@ -3,6 +3,10 @@ services:
     build: .
     restart: unless-stopped
     environment:
+      KNOWLEDGE_GIT_ENABLED: ${KNOWLEDGE_GIT_ENABLED:-false}
+      KNOWLEDGE_GIT_MIGRATION_CONFIRMED: ${KNOWLEDGE_GIT_MIGRATION_CONFIRMED:-false}
+      KNOWLEDGE_GIT_DIR: /data/knowledge
+      KNOWLEDGE_GITHUB_TOKEN: ${KNOWLEDGE_GITHUB_TOKEN:-}
       PERF_SAMPLE_RATE: ${PERF_SAMPLE_RATE:-0}
       DATABASE_URL: ${DATABASE_URL:?required}
       APP_ORIGIN: ${APP_ORIGIN:?required}
@@ -46,6 +50,8 @@ services:
       HTTP_RATE_CHAT_GLOBAL_DAILY: ${HTTP_RATE_CHAT_GLOBAL_DAILY:-500}
       CHAT_MAX_ACTIVE_PER_PLAYER: ${CHAT_MAX_ACTIVE_PER_PLAYER:-1}
       CHAT_MAX_ACTIVE_GLOBAL: ${CHAT_MAX_ACTIVE_GLOBAL:-8}
+    volumes:
+      - knowledge_data:/data/knowledge
     expose: ["3000"]
     depends_on:
       db:
@@ -71,3 +77,4 @@ services:
       retries: 10
 volumes:
   pgdata:
+  knowledge_data:

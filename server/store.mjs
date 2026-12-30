@@ -1,3 +1,4 @@
+import {communityGitEnabled,syncCommunityGit} from './community-git.mjs';
 import {replaceDocumentSections} from './document-sections.mjs';
 import pg from 'pg';
 import {measureQuery} from './performance.mjs';
@@ -33,6 +34,7 @@ export async function init(){
    await query("UPDATE games SET logo=$1 WHERE id=$2 AND logo=''",[meta[0],dir.name]);
    for(const [url,title] of meta[1])await query('INSERT INTO knowledge_hubs(id,game_id,url,title) SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM knowledge_hub_removals WHERE game_id=$2 AND url=$3) ON CONFLICT DO NOTHING',[randomUUID(),dir.name,url,title]);
   }
+  if(communityGitEnabled())continue;
   for(const file of await readdir(gameRoot,{recursive:true,withFileTypes:true})){
    if(!file.isFile()||!file.name.endsWith('.md'))continue;
    const pathname=file.parentPath+'/'+file.name,relative=relativePath(fileURLToPath(gameRoot),pathname);
@@ -54,9 +56,13 @@ export async function init(){
   }
   invalidateGameKnowledge(dir.name);
  }
+ if(communityGitEnabled()){
+  if(process.env.KNOWLEDGE_GIT_MIGRATION_CONFIRMED!=='true')throw Error('Confirm the community knowledge migration before enabling Git mode.');
+  await syncCommunityGit(query);
+ }
  // Existing volumes are indexed before accepting requests. Never overwrite a
  // newer edit: backfill follows the same game-then-document lock order as writes.
- const games=(await query("SELECT DISTINCT d.game_id FROM documents d WHERE NOT EXISTS(SELECT 1 FROM document_sections s WHERE s.game_id=d.game_id AND s.path=d.path AND s.revision=d.revision AND s.section_index=0)")).rows;
+ const games=(await query(`SELECT DISTINCT d.game_id FROM documents d JOIN games g ON g.id=d.game_id WHERE ${communityGitEnabled()?"g.scope='local' AND ":''}NOT EXISTS(SELECT 1 FROM document_sections s WHERE s.game_id=d.game_id AND s.path=d.path AND s.revision=d.revision AND s.section_index=0)`)).rows;
  for(const {game_id:game} of games){
   let remaining=true;
   while(remaining)await documentTransaction(async sql=>{

@@ -1,3 +1,4 @@
+import {communityGitEnabled,gitBacked,gitDocuments,gitDocument} from './community-git.mjs';
 import {randomUUID} from 'node:crypto';
 
 // Only published community data or the caller's own local data is readable.
@@ -25,10 +26,12 @@ export function createGameAccess(query){
    return (await query(`SELECT ${fields} FROM games g WHERE ${sql} AND g.id=$2`,[...params,id])).rows[0]||null;
   },
   async documents(playerId,id){
+   if(communityGitEnabled()){const game=await this.get(playerId,id);if(!game)return [];if(gitBacked(game))return gitDocuments(id,{includeMarkdown:true});}
    const {sql,params}=gameScope(playerId);
    return (await query(`SELECT ${docFields} FROM documents d JOIN games g ON g.id=d.game_id WHERE ${sql} AND g.id=$2 ORDER BY d.path`,[...params,id])).rows;
   },
   async document(playerId,id,path){
+   if(communityGitEnabled()){const game=await this.get(playerId,id);if(!game)return null;if(gitBacked(game))return gitDocument(id,path);}
    const {sql,params}=gameScope(playerId);
    return (await query(`SELECT ${docFields} FROM documents d JOIN games g ON g.id=d.game_id WHERE ${sql} AND g.id=$2 AND d.path=$3`,[...params,id,path])).rows[0]||null;
   },

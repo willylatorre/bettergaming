@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {promisify} from 'node:util';
+import {execFile} from 'node:child_process';
+import {loadSnapshot,contentHash} from '../server/community-git.mjs';
+import {publishApproved} from '../server/community-publication.mjs';
+const exec=promisify(execFile);
+test('local Git snapshot preserves exact Markdown, independent revision history, and section indexing',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'bg-knowledge-'));try{
+  const git=async args=>(await exec('git',args,{cwd:dir})).stdout;
+  await git(['init','-q']);await git(['config','user.email','fixture@example.test']);await git(['config','user.name','Fixture']);
+  const game=join(dir,'games','demo');await mkdir(game,{recursive:true});await writeFile(join(game,'game.json'),JSON.stringify({title:'Demo',genre:'RPG',description:'Fixture'}));
+  const first='# Guide\nOld\n',second='# Guide\n## Secret boss\nFind the crystal.\n';await writeFile(join(game,'index.md'),first);await git(['add','.']);await git(['commit','-qm','Initial']);
+  const old=(await git(['rev-parse','HEAD'])).trim();await writeFile(join(game,'index.md'),second);await git(['commit','-qam','Update']);const head=(await git(['rev-parse','HEAD'])).trim();
+  const snapshot=await loadSnapshot(head,git),doc=snapshot.documents.get('demo').get('index.md');assert.equal(doc.markdown,second);assert.equal(doc.revision,2);assert.equal(doc.sha256,contentHash(second));assert.ok(doc.sections.some(s=>s.heading==='Guide > Secret boss'));assert.equal(snapshot.histories.get('games/demo/index.md')[1].commit,old);
+  assert.equal((await loadSnapshot(old,git)).documents.get('demo').get('index.md').markdown,first);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+const sha=c=>c.repeat(40),base=sha('a'),head=sha('b'),blob=sha('c'),oldBlob=sha('d');
+const id='00000000-0000-4000-8000-000000000001',branch='bettergaming-'+id,target='games/demo/guide.md',before='# Old\n',after='# New\n';
+const settings={repo:'willylatorre/bettergaming-knowledge',base:'main',token:'fixture'};
+const row={id,kind:'job',game_id:'demo',path:'guide.md',base_hash:contentHash(before),markdown:after,reviewer_id:'private-id',raw_transcript:'do not send'};
+function fixture(){let baseSha=base,branchSha=null,pr=null,race=false;const writes=[];const f=(markdown,sha)=>({type:'file',encoding:'base64',content:Buffer.from(markdown).toString('base64'),sha});const api=async(method,path,data)=>{
+ if(method!=='GET')writes.push({method,path,data});if(path==='')return {private:false};if(path.startsWith('/pulls?'))return pr?[pr]:[];if(path==='/pulls/7')return pr;
+ if(path==='/git/ref/heads/main')return {object:{sha:baseSha}};if(path==='/git/ref/heads/'+branch)return branchSha?{object:{sha:branchSha}}:null;
+ if(path==='/git/refs'&&method==='POST'){branchSha=data.sha;return {};}
+ if(path==='/git/refs/heads/main'&&method==='PATCH'){assert.equal(data.force,false);if(race)throw Object.assign(Error('race'),{httpStatus:422});baseSha=data.sha;pr={...pr,merged:true,state:'closed'};return {};}
+ if(path==='/contents/'+target&&method==='PUT'){branchSha=head;return {commit:{sha:head}};}
+ if(path.startsWith('/contents/'+target+'?ref='))return path.endsWith(head)?f(after,blob):f(before,oldBlob);
+ if(path==='/git/commits/'+head)return {parents:[{sha:base}]};if(path==='/compare/'+base+'...'+head)return {status:'ahead',total_commits:1,files:[{filename:target,status:'modified',sha:blob}]};if(path.startsWith('/compare/'))return {status:'identical'};
+ if(path==='/pulls'&&method==='POST'){pr={number:7,state:'open',merged:false,head:{ref:branch,sha:head,repo:{full_name:settings.repo}},base:{ref:'main',repo:{full_name:settings.repo}}};return pr;}throw Error('Unexpected API call '+method+' '+path);
+ };return {api,writes,race:()=>race=true};}
+test('approved publication creates one exact public PR, resumes after merge and fails closed on stale base or concurrent ref update',async()=>{
+ const f=fixture(),checkpoints=[];const result=await publishApproved(row,settings,f.api,async v=>checkpoints.push(v));assert.equal(result.pr_number,7);assert.equal(f.writes.length,4);assert.equal(Buffer.from(f.writes[1].data.content,'base64').toString(),after);assert.doesNotMatch(JSON.stringify(f.writes),/private-id|do not send/);assert.equal(checkpoints.at(-1).merge_started,true);
+ await publishApproved({...row,pr_number:7,head_sha:head,merge_started:true},settings,f.api);assert.equal(f.writes.length,4);
+ const stale=fixture();await assert.rejects(publishApproved({...row,base_hash:'bad'},settings,stale.api),/base changed/);assert.equal(stale.writes.length,0);
+ const race=fixture();race.race();await assert.rejects(publishApproved(row,settings,race.api),/branch protection/);assert.equal(race.writes.at(-1).data.force,false);
+});
