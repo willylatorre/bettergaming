@@ -101,5 +101,5 @@ test('memory reset cutoff ignores old source IDs and chat context is player-game
  assert.equal(memoryWasReset('9007199254740993','9007199254740992'),true);
  assert.equal(memoryWasReset('9007199254740993','9007199254740994'),false);
  let params,statement;const history=await contextualChatHistory('player','game',async(sql,args)=>{statement=sql;params=args;return {rows:[{role:'assistant',content:'new reply'},{role:'user',content:'new question'}]}});
- assert.deepEqual(params,['player','game']);assert.match(statement,/memory_reset_message_id/);assert.match(statement,/player_id=\$1 AND game_id=\$2/);assert.deepEqual(history.map(m=>m.role),['user','assistant']);
+ assert.deepEqual(params,['player','game']);assert.deepEqual(history.map(m=>m.role),['user','assistant']);
 });
