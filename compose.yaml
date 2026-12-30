@@ -3,7 +3,7 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      KNOWLEDGE_GIT_ENABLED: ${KNOWLEDGE_GIT_ENABLED:-false}
+      KNOWLEDGE_GIT_ENABLED: ${KNOWLEDGE_GIT_ENABLED:-true}
       KNOWLEDGE_GIT_MIGRATION_CONFIRMED: ${KNOWLEDGE_GIT_MIGRATION_CONFIRMED:-false}
       KNOWLEDGE_GIT_DIR: /data/knowledge
       KNOWLEDGE_GITHUB_TOKEN: ${KNOWLEDGE_GITHUB_TOKEN:-}

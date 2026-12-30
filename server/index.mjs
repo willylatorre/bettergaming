@@ -1,4 +1,4 @@
-import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,syncCommunityGit,gitCommit} from './community-git.mjs';
+import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,gitCommit} from './community-git.mjs';
 import {publicationTick,retryPublication,publicationStatus} from './community-publication.mjs';
 import {transcriptFetchOrigin} from './youtube.mjs';
 import { createServer } from 'node:http';
@@ -8,7 +8,7 @@ import { createChatStream } from './chat-stream.mjs';
 import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
 import { z } from 'zod';
-import { query,init,memory,enqueue,ensurePlayerGame } from './store.mjs';
+import { query,init,memory,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
 import { config,chat,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
@@ -32,7 +32,7 @@ if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
 await init();
 await initAuth();
-if(communityGitEnabled()){const syncTimer=setInterval(()=>void syncCommunityGit(query).catch(()=>console.warn('Knowledge Git sync failed; retaining last valid snapshot')),60000);syncTimer.unref();const publishTimer=setInterval(()=>void publicationTick(),5000);publishTimer.unref();}
+if(communityGitEnabled()){const syncTimer=setInterval(()=>void syncKnowledge().catch(()=>console.warn('Knowledge Git sync failed; retaining last valid snapshot')),60000);syncTimer.unref();const publishTimer=setInterval(()=>void publicationTick(),5000);publishTimer.unref();}
 const interval=setInterval(()=>{void workerTick('memory');void workerTick('knowledge');void dispatchChatOutbox();},1500);interval.unref();
 const rateCleanup=setInterval(()=>void cleanRateLimits().catch(()=>console.warn('Rate limit cleanup failed')),15*60*1000);rateCleanup.unref();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
