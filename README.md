@@ -71,7 +71,7 @@ Signed-in readers can suggest an edit, add a note, or report a problem from the 
 
 The chat knowledge loop automatically submits provider-returned links: local games save immediately, community games queue review. When the provider supplies an actual citation excerpt, up to one additional Markdown processing job is queued per answer; snippets may not be adequate, so documents explicitly mark uncertainty. Links alone are bookmarks, not proof, and no automatic YouTube downloading or transcription is performed. Search first uses curated Markdown, then approved KnowledgeHub URLs via a domain-constrained search (citations outside the link's path are filtered), then broad live search as needed. These additional calls incur provider costs. Private memory and chat text are never included in public contributions. Knowledge gaps remain personal.
 
-CI runs an integration test against an isolated PostgreSQL service. To run it locally, set TEST_DATABASE_URL to a **disposable test database**, not production, then run npm test.
+The test suite runs without PostgreSQL, Docker, or live provider credentials. Run `npm test` and `npm run build`. Keep tests focused on complex flows, security boundaries and regressions; validate production migrations and database behavior through code review and deployment checks, not database-backed CI tests.
 
 ## Private YouTube transcripts (admin only)
 

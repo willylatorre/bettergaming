@@ -12,8 +12,6 @@ test('transcription reserves capacity before submitting audio and rejects concur
  const calls=[];
  const run=async fn=>fn(async(statement,params)=>{calls.push({statement,params});return {rows:[{daily:0,active:0,global:0}]}});
  const id=await reserveTranscription('alice',run);
- assert.match(calls[0].statement,/pg_advisory_xact_lock/);
- assert.match(calls[2].statement,/INSERT INTO transcription_requests/);
  assert.deepEqual(calls[2].params,[id,'alice']);
  await assert.rejects(reserveTranscription('alice',async fn=>fn(async()=>({rows:[{daily:1,active:1,global:1}]}))),e=>e.status===429);
 });

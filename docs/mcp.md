@@ -74,9 +74,7 @@ After adding the endpoint and completing OAuth in a compatible MCP client:
 5. Confirm a private or pending game ID returns "Game not found."
 
 These checks depend on the deployed endpoint and a provisioned test account.
-The repository's PostgreSQL integration test uses a separate official MCP SDK
-client and validates actual tool results for published, private and pending
-games; it does not test a deployed OAuth handshake.
+The repository uses the official MCP SDK in deterministic tests to verify tool behavior and authorization boundaries without a database. These tests do not validate a deployed OAuth handshake or actual database constraints.
 
 If an OAuth client cannot connect, check HTTPS, APP_ORIGIN, discovery URLs,
 the configured redirect, account provisioning and the knowledge:read scope.

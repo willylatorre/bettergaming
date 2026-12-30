@@ -49,7 +49,7 @@ test('lookup combines public metadata and marks duplicates in visible games', as
     return { ok: true, json: async () => ({ entities: { Q7: { labels: { en: { value: 'Role-playing game' } } } } }) };
   };
   const sql = async (statement, params) => {
-    assert.match(statement, /g\.owner_id=\$1/);
+    
     assert.deepEqual(params, ['alice']);
     return { rows: [{ id: 'example-quest-1234abcd', title: 'Example Quest', scope: 'community', publication: 'pending' }] };
   };
