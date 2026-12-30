@@ -1,3 +1,4 @@
+import {listWorkspaceGames,workspaceGame,readWorkspaceState,readWorkspaceMemory,readMessagePage} from './workspace.mjs';
 import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,linksFor,gitCommit} from './community-git.mjs';
 import {publicationTick,retryPublication,publicationStatus} from './community-publication.mjs';
 import {transcriptFetchOrigin} from './youtube.mjs';
@@ -8,7 +9,7 @@ import { createChatStream } from './chat-stream.mjs';
 import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
 import { z } from 'zod';
-import { query,init,memory,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
+import { query,init,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
 import { config,chat,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
@@ -26,7 +27,7 @@ import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from '.
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
 import {clientAddress,networkBucket,enforceRate,enforceChatDailyRates,cleanRateLimits,reserveChatLease,releaseChatLease} from './rate-limits.mjs';
 import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,loadChatContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory,clearPlayerMemory} from './memory-items.mjs';
-import {createGame,getVisibleGame,getVisibleGameWithMembership,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,readProposal,voteProposal,reviewProposal} from './community.mjs';
+import {createGame,getVisibleGame,getVisibleGameWithMembership,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,readProposal,voteProposal,reviewProposal} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
@@ -97,7 +98,15 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  if(publicProposal&&method==='GET')return json(res,200,await readProposal(publicProposal[1],await getPlayer(req).catch(()=>null)));
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});markPerf('authenticated');
  await enforceRate(method==='GET'?'accountRead':'accountWrite',p.id);
- if(path==='/api/me'&&method==='GET'){const c=config(p),hosted=deploymentMode()==='hosted';return json(res,200,{email:p.email,username:p.username,admin:p.admin,googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing});}
+ const me=()=>{const c=config(p),hosted=deploymentMode()==='hosted';return {email:p.email,username:p.username,admin:p.admin,googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing};};
+ if(path==='/api/me'&&method==='GET')return json(res,200,me());
+ if(path==='/api/workspace'&&method==='GET'){
+  const requested=new URL(req.url,'http://localhost').searchParams.get('game')||'';
+  const [games,entitlement]=await Promise.all([listWorkspaceGames(p.id),entitlementStatus(p).catch(()=>null)]);
+  const game=workspaceGame(games,requested);
+  const state=game?await readWorkspaceState(p.id,game.id,game).catch(()=>null):null;
+  return json(res,200,{me:me(),entitlement,games,state});
+ }
  if(path==='/api/entitlements'&&method==='GET')return json(res,200,await entitlementStatus(p));
  if(path==='/api/api-keys'&&method==='GET')return json(res,200,await listApiKeys(p.id));
  if(path==='/api/api-keys'&&method==='POST'){const i=z.object({name:z.string().trim().min(1).max(80)}).parse(await body(req));return json(res,201,await createApiKey(p.id,i.name));}
@@ -108,7 +117,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(deploymentMode()==='hosted')return json(res,403,{error:'Model settings are managed by the server.'});
   const i=z.object({chatModel:safeModel,processingModel:safeModel}).parse(await body(req));await query('UPDATE players SET chat_model=$1,processing_model=$2 WHERE id=$3',[i.chatModel,i.processingModel,p.id]);return json(res,200,{ok:true});
  }
- if(path==='/api/games'&&method==='GET')return json(res,200,(await query("SELECT "+gameFields+",COALESCE(pg.progress,'') AS progress,(pg.player_id IS NOT NULL) AS in_library FROM games g LEFT JOIN player_games pg ON g.id=pg.game_id AND pg.player_id=$1 WHERE "+visibleGames+" ORDER BY title",[p.id])).rows);
+ if(path==='/api/games'&&method==='GET')return json(res,200,await listWorkspaceGames(p.id));
  if(path==='/api/games'&&method==='POST'){
   const i=z.object({id:gameIdSchema,title:z.string().trim().min(1).max(120),genre:z.string().max(120),description:z.string().max(500),scope:z.enum(['local','community']),logo:logoSchema.optional(),releaseDate:z.iso.date().optional()}).parse(await body(req));
   const created=await createGame(p.id,i);
@@ -177,14 +186,16 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(itemId&&method==='DELETE')return json(res,200,await deleteManualMemoryItem(p.id,game,itemId));
   return json(res,405,{error:'Method not allowed'});
  }
- const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents|sources|source-status|hubs)$/);
+ const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|messages|memory|documents|sources|source-status|hubs)$/);
  if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGameWithMembership(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});
   if(action==='source-status'&&method==='GET')return json(res,200,await getSourceStatus(p.id,game,gameRecord));
   if(!gameRecord.in_library)await ensurePlayerGame(p.id,game);
-  if(action==='state'&&method==='GET'){
-   const [summary,items,history,sources]=await Promise.all([memory(p.id,game),listMemoryItems(p.id,game),query('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game]),getSourceStatus(p.id,game,gameRecord)]);
-   return json(res,200,{gameId:game,...summary,items,messages:history.rows.reverse(),...sources});
+  if(action==='state'&&method==='GET')return json(res,200,await readWorkspaceState(p.id,game,gameRecord));
+  if(action==='messages'&&method==='GET'){
+   const params=new URL(req.url,'http://localhost').searchParams;
+   return json(res,200,await readMessagePage(p.id,game,{before:params.get('before'),after:params.get('after')}));
   }
+  if(action==='memory'&&method==='GET')return json(res,200,await readWorkspaceMemory(p.id,game));
   if(action==='sources'&&method==='GET')return json(res,200,await linksFor(query,game,gameRecord,'source'));
   if(action==='sources'&&method==='POST'){
    const input=z.union([z.object({id:z.uuid()}),linkSchema]).parse(await body(req));
