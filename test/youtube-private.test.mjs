@@ -94,12 +94,35 @@ test('audio fallback probes ffmpeg with -version and completes without real down
  const {tmpdir}=await import('node:os');const {join}=await import('node:path');
  const dir=await mkdtemp(join(tmpdir(),'bg-fake-extraction-'));
  const yt=join(dir,'yt-dlp'),ff=join(dir,'ffmpeg');
- const keys=['YT_DLP_PATH','FFMPEG_PATH','OPENROUTER_API_KEY'];const previous=keys.map(k=>process.env[k]);
+ const keys=['YT_DLP_PATH','FFMPEG_PATH','OPENROUTER_API_KEY','TRANSCRIPTION_URL','TRANSCRIPTION_API_KEY'];const previous=keys.map(k=>process.env[k]);
  try{
   await writeFile(yt,'#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\ncase "$*" in *--skip-download*) exit 0;; esac\nwhile [ "$1" != "-o" ]; do shift; done\nfile="$(printf "%s" "$2" | sed "s/%(ext)s/mp3/")"\nprintf fake > "$file"\n',{mode:0o700});
   await writeFile(ff,'#!/bin/sh\nif [ "$1" = "-version" ]; then exit 0; fi\nif [ "$1" = "--version" ]; then exit 8; fi\nfor arg in "$@"; do last="$arg"; done\nprintf fake > "$last"\n',{mode:0o700});
-  process.env.YT_DLP_PATH=yt;process.env.FFMPEG_PATH=ff;process.env.OPENROUTER_API_KEY='test-key';
-  const result=await extractYouTube('https://youtu.be/XxMB1egPXls',{title:'Fixture',fetchImpl:async()=>new Response(JSON.stringify({text:'Authorized speech fixture.'}),{status:200})});
+  process.env.YT_DLP_PATH=yt;process.env.FFMPEG_PATH=ff;process.env.OPENROUTER_API_KEY='test-key';process.env.TRANSCRIPTION_URL='https://transcriptfetch.com';process.env.TRANSCRIPTION_API_KEY='test-fallback-key';
+  const result=await extractYouTube('https://youtu.be/XxMB1egPXls',{title:'Fixture',fetchImpl:async(url)=>{assert.match(url,/openrouter\.ai/);return new Response(JSON.stringify({text:'Authorized speech fixture.'}),{status:200});}});
   assert.equal(result.text,'Authorized speech fixture.');assert.match(result.method,/Audio transcription/);
+ }finally{keys.forEach((key,i)=>{if(previous[i]===undefined)delete process.env[key];else process.env[key]=previous[i]});await rm(dir,{recursive:true,force:true})}
+});
+
+test('native failure uses the configured TranscriptFetch SDK once for public captions, not private videos',async()=>{
+ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const dir=await mkdtemp(join(tmpdir(),'bg-transcriptfetch-'));
+ const yt=join(dir,'yt-dlp');
+ const keys=['YT_DLP_PATH','TRANSCRIPTION_URL','TRANSCRIPTION_API_KEY'];const previous=keys.map(k=>process.env[k]);
+ try{
+  process.env.YT_DLP_PATH=yt;process.env.TRANSCRIPTION_URL='https://transcriptfetch.com/api/v2/transcripts/video';process.env.TRANSCRIPTION_API_KEY='fixture-key';
+  await writeFile(yt,'#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\necho "Sign in to confirm you are not a bot" >&2\nexit 1\n',{mode:0o700});
+  let calls=0;
+  const fetchImpl=async(url,options)=>{
+   calls++;assert.equal(url,'https://transcriptfetch.com/api/v2/transcripts/video');
+   assert.equal(new Headers(options.headers).get('authorization'),'Bearer fixture-key');
+   const body=JSON.parse(options.body);assert.equal(body.video,'XxMB1egPXls');assert.equal(body.mode,'captions');
+   return new Response(JSON.stringify({data:{kind:'transcript',video_id:'XxMB1egPXls',platform:'youtube',duration:100,source:'captions',title:'Fixture',language:'en',text:'Public authorized fixture.'}}),{status:200});
+  };
+  const result=await extractYouTube('https://youtu.be/XxMB1egPXls',{fetchImpl,maxChars:10});
+  assert.equal(calls,1);assert.match(result.method,/TranscriptFetch/);assert.equal(result.text,'Public aut');assert.equal(result.truncated,true);
+  await writeFile(yt,'#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\necho "Private video. Sign in." >&2\nexit 1\n',{mode:0o700});
+  await assert.rejects(extractYouTube('https://youtu.be/XxMB1egPXls',{fetchImpl}),/requires sign-in/);assert.equal(calls,1);
  }finally{keys.forEach((key,i)=>{if(previous[i]===undefined)delete process.env[key];else process.env[key]=previous[i]});await rm(dir,{recursive:true,force:true})}
 });

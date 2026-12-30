@@ -16,6 +16,10 @@ test('real React JSON Render registry renders legacy and new gaming widgets',asy
   const profile={root:'root',elements:{root:{type:'Stack',props:{},children:['block-1','block-2']},'block-1':{type:'CharacterProfile',props:{title:'Hero overview',name:'Example hero',role:'Tank',element:'Light',abilities:['Shield Wall'],equipment:['Sword'],notes:'Unlocked in chapter 2'},children:[]},'block-2':{type:'ProgressionTimeline',props:{title:'Story timeline',milestones:[{label:'Chapter 1',title:'Arrival',detail:'Meet the party'},{label:'Chapter 2',title:'Unlock'}]},children:[]}}};
   const profileMarkup=renderToStaticMarkup(React.createElement(Generative,{ui:profile}));
   assert.match(profileMarkup,/Hero overview/);assert.match(profileMarkup,/Shield Wall/);assert.match(profileMarkup,/Story timeline/);assert.match(profileMarkup,/Chapter 2/);
+  const route={root:'root',elements:{root:{type:'Stack',props:{},children:['block-1']},'block-1':{type:'RouteStepper',props:{title:'Unlock path',steps:[{title:'Reach the gate',location:'Example area'},{title:'Claim reward',detail:'Complete the prerequisite'}]},children:[]}}};
+  const routeMarkup=renderToStaticMarkup(React.createElement(Generative,{ui:route}));
+  assert.match(routeMarkup,/<ol class="route-stepper">/);assert.match(routeMarkup,/Reach the gate/);assert.match(routeMarkup,/Example area/);assert.match(routeMarkup,/Claim reward/);
+
  }finally{await vite.close();}
 });
 test('community review renders added and removed lines and pending source status',async()=>{

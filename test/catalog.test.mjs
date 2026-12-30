@@ -29,3 +29,12 @@ test('table catalog enforces rectangular bounded output',()=>{
  assert.deepEqual(ui.normalizeUi(valid),valid);
  assert.equal(ui.normalizeUi(spec(block('Table',{title:'Broken',columns:['Option','Reason'],rows:[['A','Known','Extra']]}))),null);
 });
+
+
+test('route stepper produces a validated widget-only answer and retains context for future questions',()=>{
+ const stepper=spec(block('RouteStepper',{title:'Unlock route',steps:[{title:'Reach the gate',location:'Example area'},{title:'Claim the reward'}]}));
+ const result=ui.splitAnswer('\x60\x60\x60bettergaming-ui\n'+JSON.stringify(stepper)+'\n\x60\x60\x60');
+ assert.deepEqual(result,{content:'',ui:stepper});assert.match(ui.answerContext(result.content,result.ui),/Claim the reward/);
+ assert.match(ui.splitAnswer('\x60\x60\x60bettergaming-ui\n{}').content,/Unable to render/);
+ assert.equal(ui.normalizeUi(spec(block('RouteStepper',{title:'Invalid',steps:[]}))),null);
+});
