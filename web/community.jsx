@@ -94,7 +94,7 @@ export function TextDiff({before='',after=''}){
  return <div className="text-diff" aria-label="Proposed text diff">{rows.map((r,i)=><div className={'diff-line '+r.type} key={i}><span>{r.type==='add'?'+':r.type==='remove'?'-':' '}</span><code>{r.text||' '}</code></div>)}</div>;
 }
 export function CommunityDashboard({api,notify}){
- const [jobs,setJobs]=useState([]),[filter,setFilter]=useState('review'),[selected,setSelected]=useState(null),[busy,setBusy]=useState(false),[licenseVerified,setLicenseVerified]=useState(false);
+ const [jobs,setJobs]=useState([]),[filter,setFilter]=useState(()=>new URLSearchParams(location.search).has('job')?'all':'review'),[selected,setSelected]=useState(()=>new URLSearchParams(location.search).get('job')),[busy,setBusy]=useState(false),[licenseVerified,setLicenseVerified]=useState(false);
  async function load(){try{setJobs(await api('/api/admin/jobs'))}catch(e){notify(e.message)}}
  useEffect(()=>{load();const i=setInterval(load,5000);return()=>clearInterval(i)},[]);
  const job=jobs.find(j=>j.id===selected);

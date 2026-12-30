@@ -22,7 +22,7 @@ import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from '.
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
 import {clientAddress,networkBucket,enforceRate,cleanRateLimits,reserveChatLease,releaseChatLease} from './rate-limits.mjs';
 import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,storedMemoryContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory,clearPlayerMemory,contextualChatHistory} from './memory-items.mjs';
-import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,voteProposal,reviewProposal} from './community.mjs';
+import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,readProposal,voteProposal,reviewProposal} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
@@ -85,9 +85,11 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   return json(res,200,{game,preview,documents:(await query('SELECT path,revision,updated_at,license FROM documents WHERE game_id=$1 ORDER BY path',[id])).rows,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
  }
  if(path==='/api/community/submissions'&&method==='GET'){
-  const rawGame=new URL(req.url,'http://localhost').searchParams.get('game'),viewer=await getPlayer(req).catch(()=>null);
-  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null}));
+  const params=new URL(req.url,'http://localhost').searchParams,rawGame=params.get('game'),viewer=await getPlayer(req).catch(()=>null);
+  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null,includeAll:viewer?.admin===true&&params.get('all')==='1',summaryOnly:params.get('summary')==='1'}));
  }
+ const publicProposal=path.match(/^\/api\/community\/submissions\/([a-f0-9-]{36})$/);
+ if(publicProposal&&method==='GET')return json(res,200,await readProposal(publicProposal[1],await getPlayer(req).catch(()=>null)));
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});markPerf('authenticated');
  await enforceRate(method==='GET'?'accountRead':'accountWrite',p.id);
  if(path==='/api/me'&&method==='GET'){const c=config(p),hosted=deploymentMode()==='hosted';return json(res,200,{email:p.email,username:p.username,admin:p.admin,googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing});}
@@ -290,11 +292,13 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
   if(gap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,gap[1],p.id]);return json(res,200,{ok:true});}
+  if(path==='/api/admin/jobs'&&method==='GET'&&new URL(req.url,'http://localhost').searchParams.get('summary')==='1')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.created_at,g.title,jsonb_build_object('summary',j.result->>'summary','path',j.result->>'path','evaluation',j.result->'evaluation') AS result FROM jobs j JOIN games g ON g.id=j.game_id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
   if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'url' AS url,j.result,j.error,j.created_at,j.reviewed_at,(j.payload->>'licenseGranted'='true') AS license_granted,g.title,g.publication,CASE WHEN j.kind='game' THEN g.logo ELSE '' END AS logo,p.email AS contributor FROM jobs j JOIN games g ON g.id=j.game_id JOIN players p ON p.id=j.player_id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
   if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true}));
   const proposalReview=path.match(/^\/api\/admin\/proposals\/([a-f0-9-]{36})\/(approve|reject)$/);
   if(proposalReview&&method==='POST'){
-   const result=await reviewProposal(proposalReview[1],p.id,proposalReview[2]);
+   const {reason}=z.object({reason:z.string().trim().max(1000).optional().default('')}).parse(await body(req));
+   const result=await reviewProposal(proposalReview[1],p.id,proposalReview[2],{reason});
    if(result.status==='stale')return json(res,409,{error:'Document changed; this submission is stale and cannot overwrite newer revisions.',...result});
    return json(res,200,{ok:true,...result});
   }

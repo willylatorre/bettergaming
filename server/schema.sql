@@ -236,6 +236,7 @@ CREATE TABLE IF NOT EXISTS knowledge_proposals (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE knowledge_proposals ADD COLUMN IF NOT EXISTS review_reason text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS knowledge_proposals_game_status_idx ON knowledge_proposals(game_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS knowledge_proposals_author_created_idx ON knowledge_proposals(author_player_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS knowledge_proposal_votes (

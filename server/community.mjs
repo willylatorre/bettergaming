@@ -171,19 +171,31 @@ export async function submitProposal(player,gameId,input){
  }
  return result.duplicate?{id:result.id,status:result.status,duplicate:true}:{id:result.id,status:result.status};
 }
-export async function listProposals({gameId=null,viewerId=null,includeAll=false}={}){
+export async function listProposals({gameId=null,viewerId=null,includeAll=false,summaryOnly=false,id=null,sql=query}={}){
  const values=[viewerId||null];
  let where="g.scope='community' AND g.publication='published'";
  if(!includeAll)where+=" AND kp.status='pending'";
  if(gameId){values.push(gameId);where+=' AND kp.game_id=$'+values.length;}
- return (await query(`SELECT kp.id,kp.game_id,g.title AS game_title,kp.path,kp.kind,kp.base_revision,kp.summary,kp.body_markdown,kp.note_text,kp.quoted_text,kp.report_reason,kp.source_url,kp.license_granted,kp.status,kp.ai_assessment,kp.merged_revision,kp.created_at,kp.updated_at,
-  COALESCE(p.username,'Contributor') AS author,d.markdown AS current_markdown,d.revision AS current_revision,
+ if(id){values.push(id);where+=' AND kp.id=$'+values.length;}
+ const detail=summaryOnly?'':",kp.body_markdown,kp.note_text,kp.quoted_text,d.markdown AS current_markdown,COALESCE(dr.markdown,CASE WHEN d.revision=kp.base_revision THEN d.markdown END) AS base_markdown";
+ const revisionJoin=summaryOnly?'':'LEFT JOIN document_revisions dr ON dr.game_id=kp.game_id AND dr.path=kp.path AND dr.revision=kp.base_revision';
+ const projection=`SELECT kp.id,kp.game_id,g.title AS game_title,kp.path,kp.kind,kp.base_revision,kp.summary,kp.report_reason,kp.source_url,kp.license_granted,kp.status,kp.ai_assessment,kp.merged_revision,kp.created_at,kp.updated_at,kp.reviewed_at,kp.review_reason,
+  COALESCE(p.username,'Contributor') AS author,COALESCE(reviewer.username,CASE WHEN kp.reviewed_by IS NOT NULL THEN 'Reviewer' END) AS reviewer,d.revision AS current_revision${detail},
   (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=1) AS upvotes,
   (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=-1) AS downvotes,
   COALESCE((SELECT v.value FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.player_id=$1),0) AS my_vote
   FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id JOIN players p ON p.id=kp.author_player_id
+  LEFT JOIN players reviewer ON reviewer.id=kp.reviewed_by
   LEFT JOIN documents d ON d.game_id=kp.game_id AND d.path=kp.path
-  WHERE ${where} ORDER BY kp.created_at DESC LIMIT 200`,values)).rows;
+  ${revisionJoin}
+  WHERE ${where}`;
+ const order=summaryOnly?'CASE WHEN upvotes+downvotes=0 THEN -1 ELSE upvotes::float/(upvotes+downvotes) END DESC,upvotes+downvotes DESC,created_at DESC,id':'created_at DESC,id';
+ return (await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT 200',values)).rows;
+}
+export async function readProposal(id,viewer=null,sql=query){
+ const rows=await listProposals({id,viewerId:viewer?.id,includeAll:viewer?.admin===true,sql});
+ if(!rows.length)throw failure('Contribution not found',404);
+ return rows[0];
 }
 export async function voteProposal(player,id,value){
  if(![-1,0,1].includes(value))throw failure('Invalid vote.',400);
@@ -197,14 +209,14 @@ export async function voteProposal(player,id,value){
   return {...counts,myVote:value};
  });
 }
-export async function reviewProposal(id,reviewer,action){
+export async function reviewProposal(id,reviewer,action,{reason=""}={}){
  return transaction(async sql=>{
   if(!(await sql('SELECT 1 FROM players WHERE id=$1 AND admin=true',[reviewer])).rowCount)throw failure('Admin only',403);
   const proposal=(await sql("SELECT kp.*,g.scope,g.publication FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id WHERE kp.id=$1 AND g.scope='community' FOR UPDATE OF kp",[id])).rows[0];
   if(!proposal)throw failure('Submission not found',404);
   if(proposal.status!=='pending')throw failure('Submission is not awaiting review.');
   if(action==='reject'){
-   await sql("UPDATE knowledge_proposals SET status='rejected',reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,reviewer]);
+   await sql("UPDATE knowledge_proposals SET status='rejected',reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000)]);
    return {status:'rejected'};
   }
   if(action!=='approve')throw failure('Unsupported review action.',400);
@@ -216,10 +228,10 @@ export async function reviewProposal(id,reviewer,action){
     return {status:'stale'};
    }
    await mergeDocument(sql,{id:null,player_id:proposal.author_player_id,game_id:proposal.game_id},{path:proposal.path,markdown:proposal.body_markdown,baseRevision:proposal.base_revision,summary:proposal.summary||'Visitor edit '+proposal.path,provenance:{url:proposal.source_url||'',method:'visitor-proposal',proposalId:id}},reviewer,'CC-BY-SA-4.0');
-   await sql("UPDATE knowledge_proposals SET status='approved',merged_revision=$2,reviewed_by=$3,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,proposal.base_revision+1,reviewer]);
+   await sql("UPDATE knowledge_proposals SET status='approved',merged_revision=$2,reviewed_by=$3,reviewed_at=now(),updated_at=now(),review_reason=$4 WHERE id=$1",[id,proposal.base_revision+1,reviewer,String(reason).trim().slice(0,1000)]);
    return {status:'approved',revision:proposal.base_revision+1};
   }
-  await sql("UPDATE knowledge_proposals SET status='approved',reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1",[id,reviewer]);
+  await sql("UPDATE knowledge_proposals SET status='approved',reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000)]);
   return {status:'approved'};
  });
 }

@@ -802,7 +802,7 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
                       <button type="button" className="secondary" disabled={youtubeBusy || !youtubeUrl.trim()} onClick={extractYoutube}>
                         {youtubeBusy ? 'Extracting…' : 'Extract YouTube transcript'}
                       </button>
-                      {youtubeError&&<div className="error" role="alert">{youtubeError}</div>}
+                      {youtubeError&&<><div className="error" role="alert">{youtubeError}</div><div className="stack"><p className="muted">If you have permission, open the video in your own browser and use its transcript if available, or upload an authorized .vtt, .srt, .txt or audio file below. The server cannot extract a video when YouTube refuses access.</p><button type="button" className="secondary" onClick={()=>{setSource(youtubeUrl.trim());setFetchSource(false);setYoutubeNotice('Source link kept. Paste or upload your authorized transcript or notes below.')}}>Keep video as source and add transcript manually</button></div></>}
                       {youtubeNotice&&<p className="muted" role="status">{youtubeNotice}</p>}
                       {youtubeResult&&<button type="button" className="secondary" onClick={()=>{setSource(youtubeResult.source);setText(current=>current.trim()?current+'\n\n'+youtubeResult.text:youtubeResult.text);setFetchSource(false);setYoutubeResult(null);setYoutubeNotice('Transcript added to your draft. Review before saving.')}}>{text.trim()?'Append transcript to draft':'Use transcript in draft'}</button>}
                       <small>Extract authorized spoken content only. Captions first, with audio transcription as fallback. Review the result before saving; use a private Local game to keep it private.</small>
@@ -845,7 +845,7 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
                     </React.Suspense>
                     <small>Markdown formatting and Markdown shortcuts are supported.</small>
                   </div>
-                  <label className="file-input">Upload text, PDF, Word (.docx) or audio
+                  <label className="file-input">Upload text, captions (.vtt/.srt), PDF, Word (.docx) or audio
                     <input
                       type="file"
                       accept=".txt,.md,.vtt,.srt,.pdf,.docx,.doc,audio/*,.mp4,.webm"

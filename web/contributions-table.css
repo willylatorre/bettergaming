@@ -1,0 +1,33 @@
+.contributions-main{width:min(1600px,calc(100% - 48px))}
+.contribution-table-panel{min-width:0;display:grid;gap:12px}
+.contribution-toolbar{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.contribution-toolbar label{flex:1;min-width:120px;font-size:12px;gap:6px}
+.contribution-toolbar label:first-child{flex:2;min-width:180px}
+.contribution-toolbar input,.contribution-toolbar select{min-height:42px;width:100%;background:#171b17;color:#f1f2eb;border:1px solid #313730;border-radius:8px}
+.contribution-count{font-size:12px;color:var(--bg-soft,#a7aca5)}
+.contribution-table-scroll{overflow-x:auto;border:1px solid var(--bg-line,#313730);border-radius:11px;background:#171b17;max-width:100%;overscroll-behavior-inline:contain}
+.contribution-table-scroll:focus-visible{outline:2px solid var(--bg-accent,#c5fa72)}
+.contribution-table{border-collapse:collapse;min-width:950px;width:100%;text-align:left;font-size:13px}
+.contribution-table th{padding:12px 14px;background:#222721;font-size:11px;white-space:nowrap;text-transform:uppercase;letter-spacing:.05em;color:#a7aca5}
+.contribution-table td{padding:14px;vertical-align:middle;border-top:1px solid var(--bg-line,#313730);color:#e8ebe3;line-height:1.4}
+.contribution-table tbody tr:hover{background:#202620}
+.contribution-table td:first-child{min-width:220px;max-width:350px}
+.contribution-table td:nth-child(2){min-width:115px}
+.contribution-table td:nth-child(4){min-width:150px}
+.contribution-table td small{display:block;margin-top:5px;font-size:11px;color:#a7aca5;overflow-wrap:anywhere}
+.contribution-title{font-weight:650;color:#eef4e8!important;text-decoration:none;overflow-wrap:anywhere}
+.contribution-title:hover{text-decoration:underline;color:var(--bg-accent,#c5fa72)!important}
+.contribution-vote-cell .submission-votes{gap:5px}
+.contribution-vote-cell .vote-button{min-height:38px}
+.contribution-safety{display:inline-block;font-size:11px;padding:4px 7px;border-radius:5px;background:#282c28;color:#bcc6bd;border:1px solid #3b463c;text-transform:capitalize}
+.contribution-safety.harmless{background:#253a23;color:#c5fa72;border-color:#425e3a}
+.contribution-safety.needs_review{background:#392e20;color:#f4ce83;border-color:#624e30}
+.contribution-safety.unsafe{background:#492b29;color:#ffb1a8;border-color:#7a443c}
+.contribution-review-link{display:inline-flex;gap:6px;align-items:center;border-radius:7px;padding:8px 10px;border:1px solid #414a41;color:#e2e8df!important;text-decoration:none;white-space:nowrap}
+.contribution-review-link.is-admin{background:#c5fa72;color:#15200b!important;border-color:#c5fa72;font-weight:700}
+.contribution-empty{padding:18px;margin:0}
+.contribution-detail{max-width:1150px;width:100%;margin:0 auto}
+.contribution-detail .submission-card .text-diff{max-height:65dvh}
+.contribution-detail .contribution-approve{min-height:48px;font-weight:750;font-size:14px;padding-inline:20px}
+.contribution-reject{width:100%;display:grid;gap:10px}
+@media(max-width:700px){.contributions-main{width:calc(100% - 24px)}.contribution-toolbar label{min-width:calc(50% - 8px)}.contribution-toolbar label:first-child{min-width:100%}.contribution-table-scroll{max-width:100%}.contribution-table td,.contribution-table th{padding:12px}.contribution-table .vote-button{min-height:42px}}
