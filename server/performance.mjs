@@ -28,7 +28,7 @@ export function traceRequest(req,res,run){
  let logged=false;
  const finish=()=>{
   if(logged)return;logged=true;
-  console.info('BG_PERF '+JSON.stringify({version:1,type:'request',traceId:trace.id,route,status:res.statusCode,completed:res.writableFinished,durationMs:round(performance.now()-trace.start),stages:trace.stages,queryCount:trace.queryCount,queryMs:round(trace.queryMs),bodyBytes:trace.bodyBytes,modelTurns:trace.modelTurns,toolCalls:trace.toolCalls,...trace.usage}));
+  console.info('BG_PERF '+JSON.stringify({version:1,type:'request',traceId:trace.id,route,status:res.statusCode,completed:res.writableFinished,durationMs:round(performance.now()-trace.start),stages:trace.stages,queryCount:trace.queryCount,queryMs:round(trace.queryMs),bodyBytes:trace.bodyBytes,modelTurns:trace.modelTurns,toolCalls:trace.toolCalls,...(trace.chatPath?{chatPath:trace.chatPath}:{}),...trace.usage}));
  };
  res.once('finish',finish);res.once('close',finish);
  return context.run(trace,run);
@@ -43,6 +43,7 @@ export function measureQuery(run){
  const start=performance.now();trace.queryCount++;
  return Promise.resolve().then(run).finally(()=>{trace.queryMs+=performance.now()-start});
 }
+export function recordChatPath(path){const trace=context.getStore();if(trace&&['prefetched','prefetch_miss','agent'].includes(path))trace.chatPath=path;}
 export function countModelTurn(){const trace=context.getStore();if(trace)trace.modelTurns++;}
 export function countToolCall(){const trace=context.getStore();if(trace)trace.toolCalls++;}
 export function recordUsage(usage){
