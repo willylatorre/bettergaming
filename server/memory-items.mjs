@@ -154,7 +154,7 @@ export function planMemoryOperations({ operations = [], items = [], userMessage,
 }
 
 async function lockPlayerGame(sql, playerId, gameId) {
-  const row = (await sql('SELECT memory,progress,memory_revision FROM player_games WHERE player_id=$1 AND game_id=$2 FOR UPDATE', [playerId, gameId])).rows[0];
+  const row = (await sql('SELECT memory,progress,memory_revision,memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2 FOR UPDATE', [playerId, gameId])).rows[0];
   if (!row) throw failure('Game not found', 404);
   return row;
 }
@@ -171,7 +171,7 @@ async function commitSummary(sql, playerId, gameId) {
   const items = await allItems(sql, playerId, gameId);
   const memory = renderMemorySummary(items);
   const progress = currentProgress(items, '');
-  const updated = await sql('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4 RETURNING memory,progress,memory_revision', [memory, progress, playerId, gameId]);
+  const updated = await sql('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4 RETURNING memory,progress,memory_revision,memory_reset_message_id', [memory, progress, playerId, gameId]);
   return { ...updated.rows[0], items };
 }
 
@@ -221,11 +221,10 @@ export async function applyMemoryExtraction({ playerId, gameId, expectedRevision
     await client.query('BEGIN');
     const sql = client.query.bind(client);
     const old = await lockPlayerGame(sql, playerId, gameId);
-    if (expectedRevision !== undefined && expectedRevision !== null && Number(old.memory_revision) !== Number(expectedRevision)) {
-      throw failure('Memory changed during extraction; review or retry.', 409);
-    }
     const message = (await sql("SELECT id,content FROM messages WHERE id=$1 AND player_id=$2 AND game_id=$3 AND role='user'", [userMessageId, playerId, gameId])).rows[0];
     if (!message) throw failure('Source user message is missing or out of scope.');
+    if (memoryWasReset(old.memory_reset_message_id,message.id)){await client.query('COMMIT');return {saved:false,noop:true,reset:true};}
+    if (expectedRevision !== undefined && expectedRevision !== null && Number(old.memory_revision) !== Number(expectedRevision)) throw failure('Memory changed during extraction; review or retry.',409);
     const items = await activeItems(sql, playerId, gameId);
     const actions = planMemoryOperations({ operations, items, userMessage: message.content, sourceMessageId: message.id });
     if (!actions.length) {
@@ -290,6 +289,7 @@ export async function editManualMemoryItem(playerId, gameId, itemId, { kind, con
     if (!target) throw failure('Memory item not found', 404);
     const newId = await insertItem(sql, playerId, gameId, { kind, content: value, evidence: target.evidence, source_message_id: target.source_message_id }, 'user');
     await sql("UPDATE memory_items SET status='superseded',superseded_by=$1,updated_at=now() WHERE id=$2 AND player_id=$3 AND game_id=$4", [newId, itemId, playerId, gameId]);
+    if(kind==='progress')await sql("UPDATE memory_items SET status='superseded',superseded_by=$1,updated_at=now() WHERE player_id=$2 AND game_id=$3 AND kind='progress' AND status='active' AND id<>$1",[newId,playerId,gameId]);
     const summary = await commitSummary(sql, playerId, gameId);
     await client.query('COMMIT');
     return summary;
@@ -350,4 +350,31 @@ export async function saveLegacyMemory(playerId, gameId, { progress, memory }) {
   } finally {
     client.release();
   }
+}
+
+
+export function memoryWasReset(resetMessageId,sourceMessageId){
+ return BigInt(sourceMessageId)<=BigInt(resetMessageId||0);
+}
+export async function contextualChatHistory(playerId,gameId,sql=query){
+ const result=await sql('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 AND id>COALESCE((SELECT memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2),0) ORDER BY id DESC LIMIT 20',[playerId,gameId]);
+ return result.rows.reverse();
+}
+// Clear memory, not chat history. Lock against chat lease reservation so a
+// concurrent answer cannot reintroduce pre-reset context after the boundary.
+export async function clearPlayerMemory(playerId,gameId){
+ const client=await db.connect();
+ try{
+  await client.query('BEGIN');
+  const sql=client.query.bind(client);
+  await sql('SELECT pg_advisory_xact_lock(1650947134)');
+  if((await sql('SELECT 1 FROM active_chat_leases WHERE player_id=$1 AND expires_at>now() LIMIT 1',[playerId])).rowCount)throw failure('Wait for your ongoing reply to finish before clearing memory.',409);
+  await lockPlayerGame(sql,playerId,gameId);
+  await sql("UPDATE memory_items SET status='superseded',updated_at=now() WHERE player_id=$1 AND game_id=$2 AND status='active'",[playerId,gameId]);
+  await sql('UPDATE player_games SET memory_reset_message_id=COALESCE((SELECT max(id) FROM messages WHERE player_id=$1 AND game_id=$2),0) WHERE player_id=$1 AND game_id=$2',[playerId,gameId]);
+  const summary=await commitSummary(sql,playerId,gameId);
+  await client.query('COMMIT');
+  return summary;
+ }catch(error){await client.query('ROLLBACK');throw error;}
+ finally{client.release();}
 }

@@ -94,3 +94,7 @@ URL fetching is opt-in per ingestion submission and requires the existing source
 
 ## Google OAuth (optional)
 Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the server environment. Register the exact callback `https://bettergaming.dev/api/auth/callback/google` (or the matching dev origin). Sign in with the configured existing admin password, open Settings, and explicitly link the Google account with the same email. After linking, Google sign-in is available. New accounts cannot register through Google while signup is disabled. `ADMIN_USERNAME` is a display name only; the configured `ADMIN_EMAIL` and immutable Better Auth user ID determine bootstrap identity. Existing players are migrated to immutable IDs without changing their database IDs or game data. Do not commit client secrets.
+
+### Player memory controls
+
+The game workspace's Player memory page lists active structured facts with their source chat reference and evidence, plus read-only superseded history. Add, edit or forget individual facts. Clear memory resets progress and active facts for this player and game only; it retains previous conversation for reading and memory history for audit, but excludes pre-reset messages from future model context and prevents older queued memory jobs from reintroducing facts. Clear is unavailable while a reply is running.

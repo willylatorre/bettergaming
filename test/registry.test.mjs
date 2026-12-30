@@ -65,3 +65,13 @@ test('Markdown and JSON Render produce real accessible tables, including formatt
   assert.match(widget,/Assignments/);assert.match(widget,/<th scope="row">Rain<\/th>/);assert.match(widget,/<td>Unknown<\/td>/);
  }finally{await vite.close()}
 });
+test('player memory shows scoped remembered items, provenance, history and clear control',async()=>{
+ const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
+ try{
+  const {PlayerMemory}=await vite.ssrLoadModule('/web/player-memory.jsx');
+  const items=[{id:'one',status:'active',kind:'progress',content:'Chapter 3',edited_by:'extractor',evidence:'I reached chapter 3',source_message_id:'7'},{id:'two',status:'superseded',kind:'goal',content:'Previous goal',edited_by:'user'}];
+  const html=renderToStaticMarkup(React.createElement(PlayerMemory,{game:{id:'ff',title:'Example game'},state:{items,memory_revision:2}}));
+  assert.match(html,/What I know about this game/);assert.match(html,/Example game/);assert.match(html,/Chapter 3/);assert.match(html,/Chat message #7/);assert.match(html,/Previous goal/);assert.match(html,/Clear memory/);assert.match(html,/Remembered from conversation/);
+  const empty=renderToStaticMarkup(React.createElement(PlayerMemory,{game:{id:'ff',title:'Example game'},state:{items:[],memory_revision:3}}));assert.match(empty,/Nothing remembered yet/);
+ }finally{await vite.close()}
+});
