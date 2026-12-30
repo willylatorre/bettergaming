@@ -1,3 +1,4 @@
+import {replaceDocumentSections} from './document-sections.mjs';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {db,query,enqueue} from './store.mjs';
@@ -82,6 +83,7 @@ export async function mergeDocument(sql,job,result,actor=job.player_id,license=n
  else await sql('INSERT INTO documents(game_id,path,markdown,license) VALUES($1,$2,$3,$4)',[job.game_id,result.path,result.markdown,license]);
  await sql("UPDATE document_revisions SET kind='ingestion',actor_id=$4,contributor_id=$5,job_id=$6,summary=$7,provenance=$8 WHERE game_id=$1 AND path=$2 AND revision=$3",
  [job.game_id,result.path,result.baseRevision+1,actor??null,job.player_id??null,job.id??null,result.summary||'',JSON.stringify(result.provenance||{})]);
+ await replaceDocumentSections(sql,job.game_id,result.path,result.baseRevision+1,result.markdown);
  invalidateGameKnowledge(job.game_id);
 }
 export async function submitDirectEdit(player,gameId,input){
