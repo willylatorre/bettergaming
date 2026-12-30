@@ -318,7 +318,7 @@ function DocumentEditor({ doc, game, pending, notify, onCancel, onSubmitted }) {
   );
 }
 
-export function Studio({ games, active, notify, onGames, me }) {
+export function Studio({ games, active, notify, onGames, me, fixedGame = false }) {
   const [game, setGame] = useState(active || games[0]?.id || '');
   const [tab, setTab] = useState('current');
   const [mode, setMode] = useState('text');
@@ -574,12 +574,12 @@ export function Studio({ games, active, notify, onGames, me }) {
     <div className="studio">
       <div className="section-heading studio-heading">
         <div>
-          <h1>Knowledge studio</h1>
+          <h1>{currentGame?.title ? currentGame.title+' knowledge' : 'Knowledge studio'}</h1>
           <p className="muted">Browse current knowledge and contribute updates, documents or links.</p>
         </div>
-        <button className="secondary" onClick={() => setNewGame(value => !value)}>
+        {!fixedGame&&<button className="secondary" onClick={() => setNewGame(value => !value)}>
           <Plus size={16} /> Add game
-        </button>
+        </button>}
       </div>
 
       {newGame && (
@@ -596,7 +596,7 @@ export function Studio({ games, active, notify, onGames, me }) {
       )}
 
       <div className="studio-game-bar">
-        <SearchSelect
+        {!fixedGame&&<SearchSelect
           label="Game"
           value={game}
           onChange={chooseGame}
@@ -604,7 +604,7 @@ export function Studio({ games, active, notify, onGames, me }) {
           placeholder="Choose a game…"
           searchPlaceholder="Search games…"
           disabled={!games.length}
-        />
+        />}
         <div className="studio-game-meta">
           {currentGame && (
             <span className={'studio-badge ' + (isLocal ? 'private' : currentGame.publication === 'pending' ? 'pending' : 'community')}>
@@ -612,7 +612,7 @@ export function Studio({ games, active, notify, onGames, me }) {
               {scopeLabel(currentGame)}
             </span>
           )}
-          {currentGame && (
+          {isCommunity && (
             <a className="secondary" href={'/games/' + game} target="_blank" rel="noopener noreferrer">
               View community page <ExternalLink size={14} />
             </a>
