@@ -21,9 +21,13 @@ limit does not turn a successful model reply into a failed request. Automatic
 source proposals remain available even when ingestion is skipped.
 
 Workers mark jobs left running longer than 30 minutes failed. They are not
-automatically retried (avoiding uncontrolled repeat charges). Ingestion
-completion checks its claim attempt and status before merging, preventing
-a stale worker from overwriting later attempts. A human can retry failed
+automatically retried (avoiding uncontrolled repeat charges). Each lane expires its own stale claims. All model job results and database
+side effects (memory, gaps, assessments and ingestion) commit atomically
+under the locked, current attempt, preventing stale writes and duplicate
+counts. Inference runs outside the transaction. A failed failure-write
+leaves the claim to expire rather than repeating paid work. Pool acquisition
+is limited to five seconds; idle connection errors and timer failures are
+non-fatal and logged using rate-limited static labels. A human can retry failed
 ingestion up to the attempt cap.
 
 These controls bound the number of jobs, not total provider spend. Direct

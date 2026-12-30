@@ -1,3 +1,4 @@
+import {warnBackground} from './background.mjs';
 import {gitLinksFor} from './community-git.mjs';
 import {query,enqueueWithin} from './store.mjs';
 import {transaction,submitLink,visibleTo} from './community.mjs';
@@ -82,7 +83,7 @@ export async function dispatchChatOutbox(){
    if(outcome.failed||outcome.retry)console.warn('Chat outbox '+(outcome.failed?'failed after five attempts':'retry scheduled'));
    if(outcome.skipped?.length)console.warn('Chat outbox skipped:',outcome.skipped.join(','));
   }
- }catch{console.warn('Chat outbox unavailable; will retry');}finally{dispatching=false;}
+ }catch{warnBackground('Chat outbox unavailable; will retry');}finally{dispatching=false;}
 }
 
 // Only expose links in the player's own conversation or their own proposals.
