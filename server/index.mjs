@@ -14,6 +14,7 @@ import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeE
 import { config,chat,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
+import {memoryEmbeddingTick} from './memory-vector.mjs';
 import {persistChatCompletion,dispatchChatOutbox,getSourceStatus} from './chat-outbox.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
 import {extractTextFromFile} from './extract.mjs';
@@ -35,6 +36,7 @@ await init();
 await initAuth();
 if(communityGitEnabled()){const syncTimer=setInterval(()=>void syncKnowledge().catch(()=>console.warn('Knowledge Git sync failed; retaining last valid snapshot')),60000);syncTimer.unref();const publishTimer=setInterval(()=>void publicationTick(),5000);publishTimer.unref();}
 const interval=setInterval(()=>{void workerTick('memory');void workerTick('knowledge');void dispatchChatOutbox();},1500);interval.unref();
+const embeddingInterval=setInterval(()=>void memoryEmbeddingTick().catch(()=>{}),10000);embeddingInterval.unref();
 const rateCleanup=setInterval(()=>void cleanRateLimits().catch(()=>console.warn('Rate limit cleanup failed')),15*60*1000);rateCleanup.unref();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function body(req){const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>1500000)throw Object.assign(Error('Request too large'),{status:413});chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{throw Object.assign(Error('Invalid JSON'),{status:400});}}

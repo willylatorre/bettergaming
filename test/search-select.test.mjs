@@ -8,7 +8,7 @@ test('community game picker uses the SDK combobox and retains its accessible lab
  const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
  try{
   const {SearchSelect}=await vite.ssrLoadModule('/web/search-select.jsx');
-  const {GameForm}=await vite.ssrLoadModule('/web/community.jsx');
+  const {GameForm}=await vite.ssrLoadModule('/web/game-form.jsx');
   const options=[{value:'dark-souls-2',label:'Dark Souls II',description:'Action RPG'},{value:'dark-souls-3',label:'Dark Souls III',description:'Action RPG'}];
   const render=(props={})=>renderToStaticMarkup(React.createElement(SearchSelect,{label:'Community game',placeholder:'Choose a community game…',options,...props}));
   const empty=render({value:''});
