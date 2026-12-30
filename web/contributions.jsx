@@ -4,10 +4,13 @@ import { Header } from './landing.jsx';
 import { api } from './api.mjs';
 import { lineDiff } from './diff.mjs';
 import { signInUrl } from './routes.mjs';
+import {approvalRatio,rankedContributions} from './contribution-ranking.mjs';
+import './contributions-table.css';
 
 const MarkdownEditor = React.lazy(() => import('./markdown-editor.jsx').then(module => ({ default: module.MarkdownEditor })));
 
-const kindLabel = { edit: 'Edit', note: 'Note', report: 'Report' };
+const kindLabel = { edit: 'Edit', note: 'Note', report: 'Report', ingestion:'Knowledge edit',source:'Source',hub:'KnowledgeHub',game:'New game' };
+const statusLabel={pending:'Pending',review:'Pending review',approved:'Approved',done:'Merged',rejected:'Rejected',stale:'Stale',failed:'Failed',queued:'Queued',running:'Processing',withdrawn:'Withdrawn'};
 const reasonLabel = { inaccurate: 'Inaccurate', outdated: 'Outdated', unverified: 'Unsupported / unverified claim', broken_source: 'Broken source', other: 'Other' };
 
 function ProposalDiff({ before = '', after = '' }) {
@@ -20,6 +23,7 @@ function Assessment({ assessment }) {
   const recommendation = assessment.recommendation || 'unavailable';
   return <div className="review-evaluation">
     <strong><Sparkles size={14} /> AI assessment: {recommendation.replaceAll('_', ' ')}</strong>
+    <span className={'contribution-safety '+(assessment.safety||'unknown')}>Safety: {(assessment.safety||'unknown').replaceAll('_',' ')}</span>
     <span>{assessment.confidence != null ? Math.round(assessment.confidence * 100) + '% confidence · ' : ''}{assessment.reason}</span>
     {assessment.evidence?.length > 0 && <small>Evidence: {assessment.evidence.join('; ')}</small>}
     {assessment.conflicts?.length > 0 && <small>Conflicts: {assessment.conflicts.join('; ')}</small>}
@@ -31,6 +35,9 @@ function Assessment({ assessment }) {
 export function SubmissionCard({ proposal: p, me, onVote, onDecision, busy }) {
   const publicPath = typeof location !== 'undefined' ? location.pathname + location.search + location.hash : '/games';
   const signedIn = !!me;
+  const [reason,setReason]=useState(''),[rejecting,setRejecting]=useState(false);
+  const stale=p.kind==='edit'&&p.current_revision!=null&&Number(p.base_revision)!==Number(p.current_revision)&&p.status==='pending';
+  const base=p.base_markdown??(p.current_revision==null||Number(p.current_revision)===Number(p.base_revision)?p.current_markdown:null);
   return <article className="submission-card">
     <div className="submission-head">
       <div>
@@ -51,52 +58,61 @@ export function SubmissionCard({ proposal: p, me, onVote, onDecision, busy }) {
         </>}
       </div>
     </div>
-    {p.kind === 'edit' && <ProposalDiff before={p.current_markdown || ''} after={p.body_markdown || ''} />}
+    {p.kind==='edit'&&<><p className="muted">Proposed against revision {p.base_revision??'—'}{p.current_revision!=null?' · Current revision '+p.current_revision:''}</p>{stale&&<p className="error" role="alert">This proposal is stale. It cannot overwrite the newer revision.</p>}{base!=null?<ProposalDiff before={base} after={p.body_markdown||''}/>:<p className="muted">Original revision unavailable; the proposed diff cannot be shown accurately.</p>}</>}
     {p.kind === 'note' && <div className="submission-body"><p>{p.note_text}</p>{p.quoted_text && <blockquote>{p.quoted_text}</blockquote>}</div>}
     {p.kind === 'report' && <div className="submission-body"><p><strong>Reason:</strong> {reasonLabel[p.report_reason] || p.report_reason}</p><p>{p.note_text}</p>{p.quoted_text && <blockquote>{p.quoted_text}</blockquote>}</div>}
     {p.source_url && <a className="submission-source" href={p.source_url} target="_blank" rel="noopener noreferrer">View source <ExternalLink size={13} /></a>}
     <Assessment assessment={p.ai_assessment} />
+    {p.reviewed_at&&<p className="muted">Reviewed by {p.reviewer||'Reviewer'} on {new Date(p.reviewed_at).toLocaleDateString()}{p.review_reason?' · '+p.review_reason:''}</p>}
     {me?.admin && p.status === 'pending' && <div className="actions submission-actions">
-      <button type="button" className="primary" disabled={!!busy} onClick={() => onDecision?.(p, 'approve')}><Check size={15} /> {p.kind === 'edit' ? 'Approve & merge' : 'Approve'}</button>
-      <button type="button" className="secondary" disabled={!!busy} onClick={() => onDecision?.(p, 'reject')}>Reject</button>
+      <button type="button" className="primary contribution-approve" disabled={!!busy||stale} onClick={() => onDecision?.(p, 'approve', '')}><Check size={15} /> {p.kind === 'edit' ? 'Approve & merge' : 'Approve'}</button>
+      <button type="button" className="secondary" disabled={!!busy} onClick={()=>setRejecting(!rejecting)}>Reject</button>{rejecting&&<form className="contribution-reject" onSubmit={e=>{e.preventDefault();onDecision?.(p,'reject',reason.trim())}}><label>Reason<textarea required value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/></label><button type="submit" className="secondary" disabled={!!busy||!reason.trim()}>Confirm rejection</button></form>}
     </div>}
   </article>;
 }
 
-export function SubmissionsPanel({ gameId = null, me = null, refreshKey = 0, onUpdated, notify }) {
-  const [items, setItems] = useState([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [busyId, setBusyId] = useState('');
-  async function load() {
-    setLoading(true); setError('');
-    try { setItems(await api('/api/community/submissions' + (gameId ? '?game=' + encodeURIComponent(gameId) : ''))); }
-    catch (e) { setError(e.message); }
-    finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [gameId, refreshKey]);
-  async function vote(proposal, value) {
-    setBusyId(proposal.id);
-    try {
-      const result = await api('/api/proposals/' + proposal.id + '/vote', { value });
-      setItems(old => old.map(item => item.id === proposal.id ? { ...item, ...result } : item));
-    } catch (e) { notify?.(e.message); setError(e.message); }
-    finally { setBusyId(''); }
-  }
-  async function decide(proposal, action) {
-    setBusyId(proposal.id);
-    try {
-      const result = await api('/api/admin/proposals/' + proposal.id + '/' + action, {});
-      notify?.(action === 'approve' ? (proposal.kind === 'edit' ? 'Edit approved and merged' : 'Submission approved') : 'Submission rejected');
-      await load(); onUpdated?.(result);
-    } catch (e) { notify?.(e.message); setError(e.message); await load(); }
-    finally { setBusyId(''); }
-  }
-  if (loading) return <p className="muted" role="status">Loading community submissions…</p>;
-  if (error && !items.length) return <p className="error" role="alert">{error}</p>;
-  return <div className="submissions-panel">
-    {error && <p className="error" role="alert">{error}</p>}
-    {!items.length ? <p className="muted" role="status">No open community submissions yet. Signed-in readers can suggest an edit, add a note or report a problem from a game page.</p> : <div className="submission-list">{items.map(p => <SubmissionCard key={p.id} proposal={p} me={me} busy={busyId === p.id} onVote={vote} onDecision={decide} />)}</div>}
-  </div>;
+function VoteButtons({item:p,me,onVote,busy}){
+ const ratio=approvalRatio(p);
+ if(p.adminJob)return <span className="muted">Reviewer only</span>;
+ const path=typeof location!=='undefined'?location.pathname+location.search:'/contributions';
+ return <div className="contribution-vote-cell"><div className="submission-votes">{[1,-1].map(value=>{
+ const Icon=value===1?ThumbsUp:ThumbsDown,count=value===1?p.upvotes:p.downvotes,label=value===1?'Thumbs up':'Thumbs down';
+ return me?<button key={value} className={'vote-button'+(p.my_vote===value?' active':'')} type="button" disabled={busy||p.status!=='pending'} aria-label={label+' '+p.summary} aria-pressed={p.my_vote===value} onClick={()=>onVote?.(p,p.my_vote===value?0:value)}><Icon size={15}/>{count||0}</button>:<a key={value} className="vote-button" href={signInUrl(path)} aria-label={'Sign in to vote '+(value===1?'up':'down')}><Icon size={15}/>{count||0}</a>
+ })}</div><small>{ratio===null?'No votes':Math.round(ratio*100)+'% positive'}</small></div>;
 }
-
+export function ContributionsTable({items,me,onVote,busyId,showAll=false}){
+ const [search,setSearch]=useState(''),[status,setStatus]=useState('pending'),[game,setGame]=useState(''),[kind,setKind]=useState(''),[sort,setSort]=useState('ratio');
+ const games=[...new Map(items.map(i=>[i.game_id,i.game_title])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
+ const kinds=[...new Set(items.map(i=>i.kind))];
+ const filtered=rankedContributions(items,{sort,status,game,kind,search});
+ return <div className="contribution-table-panel">
+  <div className="contribution-toolbar"><label>Search<input type="search" placeholder="Search contributions…" value={search} onChange={e=>setSearch(e.target.value)}/></label><label>Game<select value={game} onChange={e=>setGame(e.target.value)}><option value="">All games</option>{games.map(([id,title])=><option key={id} value={id}>{title||id}</option>)}</select></label><label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="">All types</option>{kinds.map(k=><option value={k} key={k}>{kindLabel[k]||k}</option>)}</select></label>{showAll&&<label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="pending">Awaiting review</option><option value="all">All states</option>{[...new Set(items.map(i=>i.status))].filter(s=>!['pending','review'].includes(s)).map(s=><option key={s} value={s}>{statusLabel[s]||s}</option>)}</select></label>}<label>Order<select value={sort} onChange={e=>setSort(e.target.value)}><option value="ratio">Approval ratio</option><option value="newest">Newest first</option></select></label></div>
+  <div className="contribution-count" role="status">{filtered.length} of {items.length} contributions</div>
+  <div className="contribution-table-scroll" role="region" aria-label="Community contributions" tabIndex={0}><table className="contribution-table"><thead><tr><th scope="col">Contribution</th><th scope="col">Game</th><th scope="col">Community vote</th><th scope="col">AI judge</th><th scope="col">Status</th><th scope="col">Submitted</th><th scope="col">Review</th></tr></thead><tbody>{filtered.map(p=>{
+   const href=p.adminJob?'/community/review?job='+encodeURIComponent(p.id):'/contributions?id='+encodeURIComponent(p.id),assessment=p.ai_assessment;
+   const state=p.kind==='edit'&&p.status==='pending'&&p.current_revision!=null&&Number(p.current_revision)!==Number(p.base_revision)?'stale':p.status;
+   return <tr key={(p.adminJob?'job:':'proposal:')+p.id}><td><a className="contribution-title" href={href}>{p.summary||kindLabel[p.kind]||p.kind}</a><small>{kindLabel[p.kind]||p.kind}{p.path?' · '+p.path:''}{p.author?' · '+p.author:''}</small></td><td>{p.game_title}</td><td><VoteButtons item={p} me={me} onVote={onVote} busy={busyId===p.id}/></td><td><span className={'contribution-safety '+(assessment?.safety||'unknown')}>{assessment?(assessment.safety||'unknown').replaceAll('_',' '):'Pending'}</span><small>{assessment?.recommendation?'Recommendation: '+assessment.recommendation.replaceAll('_',' '):'Not assessed'}</small></td><td><span className={'status '+state}>{statusLabel[state]||state}</span></td><td>{new Date(p.created_at).toLocaleDateString()}</td><td><a className={'contribution-review-link '+(me?.admin&&['pending','review'].includes(state)?'is-admin':'')} href={href}>{me?.admin&&['pending','review'].includes(state)?'Review':'View'} <GitPullRequest size={14}/></a></td></tr>;
+  })}</tbody></table>{!filtered.length&&<p className="contribution-empty muted">No matching contributions.</p>}</div>
+ </div>;
+}
+const jobRow=j=>({id:j.id,adminJob:true,game_id:j.game_id,game_title:j.title,kind:j.kind,status:j.status,summary:j.result?.summary||kindLabel[j.kind]||j.kind,path:j.result?.path,created_at:j.created_at,ai_assessment:j.result?.evaluation});
+export function SubmissionsPanel({gameId=null,me=null,refreshKey=0,notify,showAll=false}){
+ const [items,setItems]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busyId,setBusyId]=useState('');
+ const all=showAll&&me?.admin;
+ useEffect(()=>{let live=true;setLoading(true);setError('');const params=new URLSearchParams({summary:'1'});if(gameId)params.set('game',gameId);if(all)params.set('all','1');
+  Promise.all([api('/api/community/submissions?'+params),all?api('/api/admin/jobs?summary=1'):Promise.resolve([])]).then(([proposals,jobs])=>{if(live)setItems([...proposals,...jobs.map(jobRow)])}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});return()=>{live=false};
+ },[gameId,refreshKey,all]);
+ async function vote(p,value){setBusyId(p.id);setError('');try{const result=await api('/api/proposals/'+p.id+'/vote',{value});setItems(old=>old.map(item=>item.id===p.id&&!item.adminJob?{...item,...result,my_vote:result.myVote}:item))}catch(e){setError(e.message);notify?.(e.message)}finally{setBusyId('')}}
+ return <div className="submissions-panel">{error&&<p className="error" role="alert">{error}</p>}{loading?<p className="muted" role="status">Loading community contributions…</p>:<ContributionsTable items={items} me={me} onVote={vote} busyId={busyId} showAll={all}/>}</div>;
+}
+function ContributionDetail({id,me}){
+ const [item,setItem]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true);
+ const load=()=>api('/api/community/submissions/'+encodeURIComponent(id));
+ useEffect(()=>{let live=true;load().then(value=>{if(live)setItem(value)}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[id,me?.admin]);
+ async function vote(p,value){setBusy(true);setError('');try{const result=await api('/api/proposals/'+p.id+'/vote',{value});setItem(old=>({...old,...result,my_vote:result.myVote}))}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function decide(p,action,reason){setBusy(true);setError('');try{const result=await api('/api/admin/proposals/'+p.id+'/'+action,{reason});setItem(await load());setNotice(result.status==='approved'?(p.kind==='edit'?'Contribution merged into published knowledge.':'Submission approved; no document was changed.'):'Contribution rejected.')}catch(e){setError(e.message);try{setItem(await load())}catch{}}finally{setBusy(false)}}
+ return <div className="contribution-detail">{error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="notice" role="status">{notice}</p>}{loading?<p className="muted">Loading proposed change…</p>:item?<SubmissionCard proposal={item} me={me} onVote={vote} onDecision={decide} busy={busy}/>:null}</div>;
+}
 export function ContributionForm({ game, doc, kind, onClose, onSubmitted, notify }) {
   const [draft, setDraft] = useState(doc.markdown || '');
   const [summary, setSummary] = useState('');
@@ -166,12 +182,9 @@ export function ContributionForm({ game, doc, kind, onClose, onSubmitted, notify
   </div>;
 }
 
-export function SubmissionsPage() {
-  const [me, setMe] = useState(null), [loading, setLoading] = useState(true), [refresh, setRefresh] = useState(0);
-  useEffect(() => { let live = true; api('/api/me').then(user => { if (live) setMe(user); }).catch(() => {}).finally(() => { if (live) setLoading(false); }); return () => { live = false; }; }, []);
-  return <div className="bg-landing catalog-page"><Header signedIn={!!me} /><main className="bg-container catalog-main">
-    <a className="back-link" href="/games"><ArrowLeft size={16} /> All games</a>
-    <div className="catalog-heading"><h1>Community submissions</h1><p>Open proposals, notes and reports from signed-in readers. They are unverified until reviewed. Vote on what looks useful and discuss proposed changes like a pull request.</p></div>
-    {loading ? <p className="muted" role="status">Loading…</p> : <SubmissionsPanel me={me} refreshKey={refresh} />}
-  </main></div>;
+export function SubmissionsPage(){
+ const [me,setMe]=useState(null),[loading,setLoading]=useState(true);
+ const id=typeof location!=='undefined'?new URLSearchParams(location.search).get('id'):null;
+ useEffect(()=>{let live=true;api('/api/me').then(user=>{if(live)setMe(user)}).catch(()=>{}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[]);
+ return <div className="bg-landing catalog-page"><Header signedIn={!!me}/><main className="bg-container catalog-main contributions-main"><a className="back-link" href={id?'/contributions':'/games'}><ArrowLeft size={16}/>{id?'All contributions':'All games'}</a><div className="catalog-heading"><h1>{id?'Contribution details':'Contributions'}</h1><p>{id?'Review the proposed change, evidence and community votes.':'Community knowledge proposals ranked by approval ratio. Vote on useful changes; admins review and publish.'}</p></div>{loading?<p className="muted" role="status">Loading…</p>:id?<ContributionDetail id={id} me={me}/>:<SubmissionsPanel me={me} showAll/>}</main></div>;
 }

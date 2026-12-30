@@ -17,7 +17,7 @@ async function run(job){
  if(job.kind==='proposal'){
   const proposal=(await query('SELECT * FROM knowledge_proposals WHERE id=$1',[job.payload.proposalId])).rows[0];
   if(!proposal||proposal.status!=='pending')return {skipped:true};
-  const current=(await query('SELECT markdown FROM documents WHERE game_id=$1 AND path=$2',[proposal.game_id,proposal.path])).rows[0];
+  const current=(await query('SELECT markdown FROM document_revisions WHERE game_id=$1 AND path=$2 AND revision=$3',[proposal.game_id,proposal.path,proposal.base_revision])).rows[0];
   const subject=proposal.kind==='edit'?proposal.body_markdown:proposal.note_text||'';
   const summary=proposal.summary||(proposal.kind==='report'?proposal.report_reason||'Report':'Note on '+proposal.path);
   let evaluation;

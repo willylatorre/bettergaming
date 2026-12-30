@@ -29,12 +29,14 @@ test('community review renders added and removed lines and pending source status
   const source={id:'1',url:'https://example.com/guide',title:'Guide',kind:'web'};
   const card=renderToStaticMarkup(React.createElement(LiveSources,{sources:[source],saved:new Set(),pendingSources:new Set([source.url]),scope:'community',canSave:true}));
   assert.match(card,/Submitted for review/);assert.match(card,/disabled/);
-  const {SubmissionCard}=await vite.ssrLoadModule('/web/contributions.jsx');
+  const {SubmissionCard,ContributionsTable}=await vite.ssrLoadModule('/web/contributions.jsx');
   const proposal={id:'p1',game_id:'game',game_title:'Game',path:'guide.md',kind:'edit',status:'pending',summary:'Fix guide',author:'Alice',created_at:new Date().toISOString(),upvotes:2,downvotes:1,my_vote:0,body_markdown:'new line',current_markdown:'old line',source_url:'https://example.com/source',ai_assessment:{recommendation:'needs_changes',confidence:0.7,reason:'Needs a source',evidence:['quote'],conflicts:[],spoilers:false}};
   const ownerCard=renderToStaticMarkup(React.createElement(SubmissionCard,{proposal,me:{admin:true}}));
   assert.match(ownerCard,/Pending · unverified/);assert.match(ownerCard,/AI assessment: needs changes/);assert.match(ownerCard,/Approve &amp; merge/);assert.match(ownerCard,/diff-line add/);assert.match(ownerCard,/Thumbs up/);
   const anonCard=renderToStaticMarkup(React.createElement(SubmissionCard,{proposal,me:null}));
   assert.match(anonCard,/Sign in to vote up/);assert.match(anonCard,/\/sign-in\?return=/);
+  const table=renderToStaticMarkup(React.createElement(ContributionsTable,{items:[proposal],me:{admin:true}}));
+  assert.match(table,/<table/);assert.match(table,/67% positive/);assert.match(table,/\/contributions\?id=p1/);assert.doesNotMatch(table,/diff-line/);
  }finally{await vite.close()}
 });
 test('responsive drawer uses an accessible dialog trigger and knowledge categories use disclosure buttons',async()=>{

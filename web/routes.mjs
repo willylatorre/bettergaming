@@ -5,6 +5,7 @@ export function routeForPath(pathname) {
     case '/': return 'landing';
     case '/pricing': return 'pricing';
     case '/games': return 'games';
+    case '/contributions':
     case '/submissions': return 'submissions';
     case '/community/review': return 'community-review';
     case '/app': return 'workspace';
