@@ -251,3 +251,17 @@ DO $$ BEGIN
   ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK(kind IN ('memory','ingestion','gap','game','source','hub','proposal'));
  END IF;
 END $$;
+
+-- Replica-safe fixed windows and admission leases. Subjects use keyed hashes,
+-- not raw addresses, API keys or account identifiers.
+CREATE TABLE IF NOT EXISTS http_rate_windows (
+ bucket text NOT NULL, subject text NOT NULL, window_start timestamptz NOT NULL,
+ hits integer NOT NULL CHECK(hits>0),
+ PRIMARY KEY(bucket,subject,window_start)
+);
+CREATE INDEX IF NOT EXISTS http_rate_windows_expiry_idx ON http_rate_windows(window_start);
+CREATE TABLE IF NOT EXISTS active_chat_leases (
+ id uuid PRIMARY KEY, player_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+ expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS active_chat_leases_expiry_idx ON active_chat_leases(expires_at);

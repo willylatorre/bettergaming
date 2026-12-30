@@ -10,6 +10,7 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
  const {createGame,getVisibleGame,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,mergeDocument,transaction,publicGames,submitProposal,listProposals,voteProposal,reviewProposal}=await import('../server/community.mjs');
  const {communityExport}=await import('../server/community-export.mjs');
  const {listRevisions,readRevision,restoreRevision}=await import('../server/revisions.mjs');
+ const {enforceRate,reserveChatLease,releaseChatLease,cleanRateLimits}=await import('../server/rate-limits.mjs');
  const {createKnowledgeServer}=await import('../server/knowledge.mjs');
  const {applyMemoryExtraction,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,listMemoryItems,storedMemoryContext}=await import('../server/memory-items.mjs');
  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
@@ -21,6 +22,24 @@ test('PostgreSQL migration and community approval isolation', {skip:!process.env
   await query("INSERT INTO games(id,title) VALUES('legacy-local','Legacy game'),('final-fantasy-resonance','Resonance')");
   await query("INSERT INTO documents(game_id,path,markdown) VALUES('final-fantasy-resonance','index.md','Preserved existing guide')");
   await init();await init();
+  const rateEnv={APP_SECRET:'isolated-database-test-secret-32-chars',HTTP_RATE_CHAT:'1'};
+  const throttles=await Promise.allSettled([enforceRate('chat',alice,{env:rateEnv}),enforceRate('chat',alice,{env:rateEnv})]);
+  assert.equal(throttles.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(throttles.find(r=>r.status==='rejected').reason.status,429);
+  assert.equal(await enforceRate('chat',bob,{env:rateEnv}),1);
+  const leases=await Promise.allSettled([reserveChatLease(alice,transaction,{}),reserveChatLease(alice,transaction,{})]);
+  assert.equal(leases.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(leases.find(r=>r.status==='rejected').reason.code,'chat_concurrency');
+  const lease=leases.find(r=>r.status==='fulfilled').value;
+  await assert.rejects(reserveChatLease(bob,transaction,{CHAT_MAX_ACTIVE_GLOBAL:'1'}),e=>e.code==='chat_capacity');
+  await releaseChatLease(lease);
+  const otherLease=await reserveChatLease(bob,transaction,{CHAT_MAX_ACTIVE_GLOBAL:'1'});
+  await query("UPDATE active_chat_leases SET expires_at=now()-interval '1 minute' WHERE id=$1",[otherLease]);
+  const nextLease=await reserveChatLease(alice,transaction,{CHAT_MAX_ACTIVE_GLOBAL:'1'});await releaseChatLease(nextLease);
+  await query("INSERT INTO http_rate_windows(bucket,subject,window_start,hits) VALUES('public','expired-fixture',now()-interval '3 hours',1)");
+  await cleanRateLimits();
+  assert.equal((await query("SELECT 1 FROM http_rate_windows WHERE subject='expired-fixture'")).rowCount,0);
+
   assert.equal((await getVisibleGame('legacy-local',admin)).scope,'local');
   assert.equal(await getVisibleGame('legacy-local',bob),undefined);
   assert.equal((await query("SELECT markdown FROM documents WHERE game_id='final-fantasy-resonance' AND path='index.md'")).rows[0].markdown,'Preserved existing guide');
