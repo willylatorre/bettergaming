@@ -4,6 +4,8 @@ import {answerContext} from './ui.mjs';
 import { db, query } from './store.mjs';
 import {memoryRetrievalLimits,memorySearchQuery,boundMemoryContext,MEMORY_CANDIDATES_SQL} from './memory-retrieval.mjs';
 import {hybridMemory} from './memory-vector.mjs';
+import {gitLinksFor} from './community-git.mjs';
+import {visibleGames} from './community.mjs';
 
 export const MEMORY_KINDS = ['progress', 'goal', 'preference', 'question_topic', 'decision'];
 export const MEMORY_OPERATIONS = ['ADD', 'UPDATE', 'SUPERSEDE', 'NOOP'];
@@ -215,7 +217,7 @@ export async function listMemoryItems(playerId, gameId, sql = query) {
 // A single statement uses one MVCC snapshot after the user message commit.
 // Project just the active context; never fetch superseded history for inference.
 export async function loadChatContext(playerId,gameId,question,sql=query,limits=memoryRetrievalLimits()){
- const {rows:[row]}=await sql(`WITH ${MEMORY_CANDIDATES_SQL} SELECT pg.progress,
+ const {rows:[row]}=await sql(`WITH ${MEMORY_CANDIDATES_SQL} SELECT pg.progress,g.scope,g.publication,
   COALESCE((SELECT jsonb_agg(jsonb_build_object('role',h.role,'content',h.content,'ui',h.ui) ORDER BY h.id)
    FROM (SELECT id,role,content,CASE WHEN content='' THEN ui ELSE NULL END AS ui FROM messages
     WHERE player_id=$1 AND game_id=$2 AND id>pg.memory_reset_message_id ORDER BY id DESC LIMIT 20) h),'[]'::jsonb) AS history,
@@ -223,10 +225,15 @@ export async function loadChatContext(playerId,gameId,question,sql=query,limits=
    FROM candidates mi),'[]'::jsonb) AS items,
   COALESCE((SELECT jsonb_agg(jsonb_build_object('url',h.url,'title',h.title) ORDER BY h.created_at,h.id)
    FROM (SELECT id,url,title,created_at FROM knowledge_hubs WHERE game_id=$2 ORDER BY created_at,id LIMIT 10) h),'[]'::jsonb) AS hubs
- FROM player_games pg WHERE pg.player_id=$1 AND pg.game_id=$2`,[playerId,gameId,memorySearchQuery(question),limits.maxItems,limits.recentItems]);
+ FROM player_games pg JOIN games g ON g.id=pg.game_id
+ WHERE pg.player_id=$1 AND pg.game_id=$2 AND ${visibleGames}`,[playerId,gameId,memorySearchQuery(question),limits.maxItems,limits.recentItems]);
  if(!row)throw failure('Game not found',404);
+ // Use the same local Git snapshot as MCP and the catalog. An empty
+ // manifest is authoritative; only a missing manifest or nonpublic game
+ // falls back to the scoped SQL links from the context snapshot.
+ const hubs=(gitLinksFor(gameId,row,'hub')??row.hubs).slice(0,10).map(({url,title})=>({url,title}));
  const ranked=await hybridMemory({playerId,gameId,question,progress:row.progress,lexical:row.items,sql,limits});
- return {history:row.history.map(({role,content,ui})=>({role,content:answerContext(content,ui)})),mem:boundMemoryContext(buildMemoryContext(ranked),limits),hubs:row.hubs};
+ return {history:row.history.map(({role,content,ui})=>({role,content:answerContext(content,ui)})),mem:boundMemoryContext(buildMemoryContext(ranked),limits),hubs};
 }
 export async function listActiveMemoryItems(playerId,gameId,sql=query){return activeItems(sql,playerId,gameId);}
 
