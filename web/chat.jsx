@@ -29,8 +29,8 @@ const Composer=memo(function Composer({title,busy,error,onSend,onStop}){
  return <div className="composer-wrap">{error&&<div className="error">{error.message}</div>}<form ref={form} className="composer" onSubmit={submit}><textarea rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={'Ask about '+title+'…'} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();form.current.requestSubmit()}}}/><div className="composer-bottom"><span><Sparkles size={14}/> Game knowledge connected</span>{busy?<button className="send stop-generation" type="button" onClick={onStop} aria-label="Stop generating"><Square size={15} fill="currentColor"/></button>:<button className="send" type="submit" disabled={!prompt.trim()} aria-label="Send message"><Send size={18}/></button>}</div></form><small>Answers can be incomplete. Verify game-changing decisions with sources.</small></div>;
 });
 
-const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSources,canSave,onSave,onSend,busy,follow,sendVersion}){
- const scroll=useRef(null),content=useRef(null),position=useRef(0),seenSend=useRef(sendVersion);
+const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSources,canSave,onSave,onSend,busy,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
+ const scroll=useRef(null),content=useRef(null),position=useRef(0),seenSend=useRef(sendVersion),prepend=useRef(null);
  const pin=()=>{const el=scroll.current;if(el)el.scrollTop=el.scrollHeight;};
  // Activity restores layout effects when visible again. Never scroll an invisible
  // chat, and restore an earlier reading position when switching games.
@@ -43,21 +43,30 @@ const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSou
  },[follow]);
  useLayoutEffect(()=>{
   if(seenSend.current!==sendVersion){seenSend.current=sendVersion;follow.current=true;}
-  if(follow.current)pin();
+  const anchor=prepend.current,el=scroll.current;
+  if(anchor&&el&&messages[0]?.id!==anchor.first&&messages.some(m=>m.id===anchor.first)){
+   el.scrollTop=anchor.top+el.scrollHeight-anchor.height;position.current=el.scrollTop;prepend.current=null;
+  }else if(follow.current)pin();
  },[messages,busy,sendVersion,follow]);
+ async function loadOlder(){
+  const el=scroll.current;if(!el)return;
+  follow.current=false;
+  prepend.current={first:messages[0]?.id,top:el.scrollTop,height:el.scrollHeight};
+  if(!await onLoadOlder())prepend.current=null;
+ }
  function onScroll(){
   const el=scroll.current;if(!el||!el.clientHeight)return;
   position.current=el.scrollTop;
   follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<=96;
  }
- return <div ref={scroll} className="chat-scroll" onScroll={onScroll}><div ref={content}>{messages.length===0?<div className="welcome"><div className="game-emblem"><Gamepad2 size={40}/></div><div className="eyebrow">YOUR GAME COMPANION</div><h1>Ready to chat?</h1><p>Ask anything about {title}. I'll use the game knowledge and your progress to help you find the next move.</p><div className="suggestions">{SUGGESTIONS.map(s=><button key={s} onClick={()=>onSend(s)}>{s}<ArrowRight size={17}/></button>)}</div></div>:<div className="messages">{messages.map(m=>{
+ return <div ref={scroll} className="chat-scroll" onScroll={onScroll}><div ref={content}>{messages.length===0?<div className="welcome"><div className="game-emblem"><Gamepad2 size={40}/></div><div className="eyebrow">YOUR GAME COMPANION</div><h1>Ready to chat?</h1><p>Ask anything about {title}. I'll use the game knowledge and your progress to help you find the next move.</p><div className="suggestions">{SUGGESTIONS.map(s=><button key={s} onClick={()=>onSend(s)}>{s}<ArrowRight size={17}/></button>)}</div></div>:<div className="messages">{hasOlder&&<div className="actions" style={{justifyContent:'center'}}><button className="secondary" disabled={loadingOlder||busy} onClick={loadOlder}>{loadingOlder?'Loading…':'Load earlier messages'}</button></div>}{messages.map(m=>{
   const sources=m.parts.find(p=>p.type==='data-sources')?.data,text=chatMessageText(m),ui=m.parts.find(p=>p.type==='data-ui')?.data;
   if(m.role==='assistant'&&!text.trim()&&!ui&&!sources?.length)return null;
   return <MessageRow key={m.id} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave}/>;
  })}{busy&&<div className="activity" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" aria-hidden="true"/>{chatActivity(messages.at(-1))}</div>}</div>}</div></div>;
 });
 
-export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visible}){
+export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,sessionEpoch,notify,canSave,visible}){
  const [saved,setSaved]=useState(()=>new Set(state.savedSources||[])),[pendingSources,setPendingSources]=useState(()=>new Set(state.pendingSources||[])),[sourcesPending,setSourcesPending]=useState(!!state.sourcesPending);
  useEffect(()=>{setSaved(new Set(state.savedSources||[]));setPendingSources(new Set(state.pendingSources||[]));setSourcesPending(!!state.sourcesPending);},[state.savedSources,state.pendingSources,state.sourcesPending]);
  // The SDK finish event no longer waits for source review. Reconcile only
@@ -79,7 +88,7 @@ export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visibl
   return()=>{alive=false;clearTimeout(timer);controller.abort();};
  },[visible,sourcesPending,game.id]);
  const saveSource=useCallback(async source=>{try{const r=await api('/api/games/'+game.id+'/sources',{id:source.id});if(r.status==='review')setPendingSources(old=>new Set(old).add(source.url));else setSaved(old=>new Set(old).add(source.url));notify(r.status==='review'?'Submitted for community review':'Source saved to knowledge');}catch(e){notify(e.message);}},[game.id,notify]);
- const [sendVersion,setSendVersion]=useState(0),chatVersion=useRef(0),chatPerf=useRef(null),follow=useRef(true),sending=useRef(false);
+ const [sendVersion,setSendVersion]=useState(0),[loadingOlder,setLoadingOlder]=useState(false),chatVersion=useRef(0),reconciledVersion=useRef(-1),reconciling=useRef(false),appliedState=useRef(state.messages),chatPerf=useRef(null),follow=useRef(true),sending=useRef(false);
  const initialMessages=useMemo(()=>toChatMessages(state.messages),[state.messages]);
  const [transport]=useState(()=>new DefaultChatTransport({
   api:'/api/games/'+game.id+'/chat',
@@ -96,6 +105,9 @@ export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visibl
   onFinish:({isAbort})=>{if(isAbort){finishPerf(chatPerf.current,'cancelled');chatPerf.current=null;}void reconcile();},onError:()=>{void reconcile();}
  });
  const busy=status==='submitted'||status==='streaming';
+ // Activity only hides the presentation, so this cleanup runs on real unmount
+ // (for example logout), not when another game becomes active.
+ useEffect(()=>()=>{void stop();},[stop]);
  useEffect(()=>{
   const trace=chatPerf.current;if(!trace)return;
   trace.commits++;
@@ -103,7 +115,29 @@ export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visibl
   if(trace.busySeen&&visible){const last=messages.at(-1);if(last?.role==='assistant'&&(chatMessageText(last).trim()||last.parts.some(part=>part.type==='data-ui'&&part.data)))perfPaint(trace,'firstVisibleTokenMs');}
   if(!busy&&trace.busySeen){finishPerf(trace,status==='error'?'error':'complete');chatPerf.current=null;}
  });
- async function reconcile(){const version=chatVersion.current,value=await onRefresh(game.id);if(value&&(!value.gameId||value.gameId===game.id)&&version===chatVersion.current)setMessages(toChatMessages(value.messages));}
+ // Rehydrate server-confirmed ids from bounded deltas, never from a full-state
+ // reload. Don't replace the SDK's current draft during a later generation.
+ useEffect(()=>{
+  if(busy||sending.current||reconciling.current||appliedState.current===state.messages)return;
+  appliedState.current=state.messages;setMessages(initialMessages);
+ },[initialMessages,state.messages,busy,setMessages]);
+ async function reconcile(){
+  const version=chatVersion.current;
+  if(reconciledVersion.current===version)return;
+  reconciledVersion.current=version;reconciling.current=true;
+  const value=await onLoadMessages(game.id,'after',sessionEpoch);
+  if(version===chatVersion.current){reconciling.current=false;if(value?.gameId===game.id){appliedState.current=value.messages;setMessages(toChatMessages(value.messages));}}
+  void onMemoryRefresh(game.id,sessionEpoch);
+ }
+ async function loadOlder(){
+  if(loadingOlder||busy)return false;
+  setLoadingOlder(true);const version=chatVersion.current,previous=state.messages[0]?.id;
+  try{
+   const value=await onLoadMessages(game.id,'before',sessionEpoch);
+   if(value?.gameId===game.id&&version===chatVersion.current){appliedState.current=value.messages;setMessages(toChatMessages(value.messages));return value.messages[0]?.id!==previous;}
+   return false;
+  }finally{setLoadingOlder(false);}
+ }
  const send=useCallback(question=>{
   const q=question.trim();if(!q||busy||sending.current)return false;
   sending.current=true;chatVersion.current++;chatPerf.current=beginPerf('chat-client');follow.current=true;setSendVersion(v=>v+1);clearError();
@@ -112,5 +146,5 @@ export const Chat=memo(function Chat({game,state,onRefresh,notify,canSave,visibl
  },[busy,clearError,sendMessage,notify]);
  // Keep the SDK controller subscribed outside Activity. Hidden presentation
  // trees preserve drafts and checklist state but don't run layout effects.
- return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} busy={busy} follow={follow} sendVersion={sendVersion}/><Composer title={game.title} busy={busy} error={error} onSend={send} onStop={stop}/></Activity></div>;
+ return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} busy={busy} follow={follow} sendVersion={sendVersion} hasOlder={Boolean(state.nextBefore)} loadingOlder={loadingOlder} onLoadOlder={loadOlder}/><Composer title={game.title} busy={busy} error={error} onSend={send} onStop={stop}/></Activity></div>;
 });
