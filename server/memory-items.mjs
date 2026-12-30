@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import {answerContext} from './ui.mjs';
 import { db, query } from './store.mjs';
 
 export const MEMORY_KINDS = ['progress', 'goal', 'preference', 'question_topic', 'decision'];
@@ -357,8 +358,8 @@ export function memoryWasReset(resetMessageId,sourceMessageId){
  return BigInt(sourceMessageId)<=BigInt(resetMessageId||0);
 }
 export async function contextualChatHistory(playerId,gameId,sql=query){
- const result=await sql('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 AND id>COALESCE((SELECT memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2),0) ORDER BY id DESC LIMIT 20',[playerId,gameId]);
- return result.rows.reverse();
+ const result=await sql('SELECT role,content,CASE WHEN content=\'\' THEN ui ELSE NULL END AS ui FROM messages WHERE player_id=$1 AND game_id=$2 AND id>COALESCE((SELECT memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2),0) ORDER BY id DESC LIMIT 20',[playerId,gameId]);
+ return result.rows.reverse().map(({role,content,ui})=>({role,content:answerContext(content,ui)}));
 }
 // Clear memory, not chat history. Lock against chat lease reservation so a
 // concurrent answer cannot reintroduce pre-reset context after the boundary.

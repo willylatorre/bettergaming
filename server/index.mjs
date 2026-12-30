@@ -1,3 +1,5 @@
+import {answerContext} from './ui.mjs';
+import {transcriptFetchOrigin} from './youtube.mjs';
 import { createServer } from 'node:http';
 import {traceRequest,markPerf} from './performance.mjs';
 import { pipeUIMessageStreamToResponse } from 'ai';
@@ -204,7 +206,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
      const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY created_at LIMIT 10',[game])).rows,history,mem:await storedMemoryContext(p.id,game),emit,signal:abort.signal});
      markPerf('provider_complete');if(abort.signal.aborted)throw Error('Client disconnected.');
      const messageId=(await query("INSERT INTO messages(player_id,game_id,role,content,ui,live_sources) VALUES($1,$2,'assistant',$3,$4,$5) RETURNING id",[p.id,game,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[])])).rows[0].id;markPerf('persisted');
-     for(const [kind,payload] of [['memory',{question:i.message,answer:answer.content,sourceMessageId}],['gap',{question:i.message,answer:answer.content,evidence:answer.evidence,liveSources:answer.liveSources?.map(({url,title})=>({url,title}))}]]){
+     for(const [kind,payload] of [['memory',{question:i.message,answer:answerContext(answer.content,answer.ui),sourceMessageId}],['gap',{question:i.message,answer:answerContext(answer.content,answer.ui),evidence:answer.evidence,liveSources:answer.liveSources?.map(({url,title})=>({url,title}))}]]){
       try{await enqueue(p.id,game,kind,payload);}catch(error){console.warn('Background '+kind+' job not queued:',error.status===429?'queue limit':'queue error');}
      }
      // Provider sources only; never submit player messages or model-written URLs to shared reviews.
@@ -243,7 +245,9 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  const retry=path.match(/^\/api\/studio\/jobs\/([a-f0-9-]{36})\/retry$/);
  if(retry&&method==='POST'){await requireEntitlement(p);await transaction(async sql=>{const job=(await sql("SELECT * FROM jobs WHERE id=$1 AND player_id=$2 AND kind='ingestion' AND status='failed' FOR UPDATE",[retry[1],p.id])).rows[0];if(!job)throw Object.assign(Error('Failed job not found'),{status:404});await retryIngestionJob(sql,job);});return json(res,200,{ok:true});}
   if(path==='/api/studio/transcribe'&&method==='POST'){
-   if(!process.env.TRANSCRIPTION_URL)return json(res,503,{error:'Configure TRANSCRIPTION_URL and TRANSCRIPTION_API_KEY on the server to enable audio transcription.'});
+   const uploadUrl=process.env.AUDIO_TRANSCRIPTION_URL||(!transcriptFetchOrigin()?process.env.TRANSCRIPTION_URL:'');
+   const uploadKey=process.env.AUDIO_TRANSCRIPTION_URL?process.env.AUDIO_TRANSCRIPTION_API_KEY:process.env.TRANSCRIPTION_API_KEY;
+   if(!uploadUrl)return json(res,503,{error:'Configure AUDIO_TRANSCRIPTION_URL and AUDIO_TRANSCRIPTION_API_KEY to enable audio file uploads.'});
    await requireEntitlement(p,'transcription');
    validateTranscriptionHeaders(req.headers);
    const reservation=await reserveTranscription(p.id);
@@ -252,7 +256,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
    try{
     const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>25*1024*1024)return json(res,413,{error:'Audio upload exceeds 25 MB.'});chunks.push(c);}
     if(abort.signal.aborted)return;
-    const result=await fetch(process.env.TRANSCRIPTION_URL,{method:'POST',headers:{'Content-Type':req.headers['content-type'],...(process.env.TRANSCRIPTION_API_KEY?{Authorization:'Bearer '+process.env.TRANSCRIPTION_API_KEY}:{})},body:Buffer.concat(chunks),signal:AbortSignal.any([abort.signal,AbortSignal.timeout(180000)])});
+    const result=await fetch(uploadUrl,{method:'POST',headers:{'Content-Type':req.headers['content-type'],...(uploadKey?{Authorization:'Bearer '+uploadKey}:{})},body:Buffer.concat(chunks),signal:AbortSignal.any([abort.signal,AbortSignal.timeout(180000)])});
     if(!result.ok)return json(res,502,{error:'Transcription service returned '+result.status});
     const parsed=await result.json();if(typeof parsed.text!=='string')return json(res,502,{error:'Transcription service returned no text.'});
     return json(res,200,{text:parsed.text.slice(0,120000)});

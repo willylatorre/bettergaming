@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TranscriptFetch } from 'transcriptfetch';
 
 export function parseYouTubeUrl(input) {
   let url;
@@ -83,7 +84,7 @@ const ytDlp = () => process.env.YT_DLP_PATH || 'yt-dlp';
 const ffmpeg = () => process.env.FFMPEG_PATH || 'ffmpeg';
 
 const exec=promisify(execFile);
-const ytArgs=['--js-runtimes','node','--no-playlist'];
+const ytArgs=['--ignore-config','--js-runtimes','node','--no-playlist'];
 function ytError(message,status=502,code='YOUTUBE_EXTRACTION_FAILED'){return Object.assign(Error(message),{status,code});}
 async function hasCommand(cmd,args=['--version']) {
   try { await exec(cmd,args,{timeout:10000,maxBuffer:1024*1024});return true; } catch {return false;}
@@ -94,7 +95,8 @@ async function run(cmd,args,{timeout=90000}={}) {
     if(error.code==='ENOENT')throw ytError('A required extraction tool is not installed on the server.',503,'DEPENDENCY_MISSING');
     if(error.killed||error.code==='ETIMEDOUT')throw ytError('The extraction tool timed out. Try a shorter video or paste notes.',504);
     const output=String(error.stderr||'');
-    if(/sign in|not a bot|age.restrict|private video|members.only/i.test(output))throw ytError('YouTube requires sign-in or restricts access to this video. Use an authorized transcript or notes instead.',502,'YOUTUBE_ACCESS_RESTRICTED');
+    if(/not a bot/i.test(output))throw ytError('YouTube could not verify automated access from this server.',502,'YOUTUBE_SERVER_ACCESS');
+    if(/sign in|age.restrict|private video|members.only/i.test(output))throw ytError('YouTube requires sign-in or restricts access to this video. Use an authorized transcript or notes instead.',502,'YOUTUBE_ACCESS_RESTRICTED');
     if(/429|too many requests/i.test(output))throw ytError('YouTube is rate limiting the server. Try later or provide a transcript.',502,'YOUTUBE_RATE_LIMIT');
     throw ytError(cmd===ffmpeg()?'Audio compression failed. Try a transcript instead.':'YouTube could not retrieve this video or its captions. Check that it is publicly accessible.');
   }
@@ -176,7 +178,7 @@ async function transcribeAudio(url, workDir, maxDuration, lang, fetchImpl) {
   return { text: parts.filter(Boolean).join('\n\n'), file: compressed, auto: false };
 }
 
-export async function extractYouTube(inputUrl, { lang = 'en', audio = false, title = '', maxDuration = 7200, maxChars = Infinity, fetchImpl = fetch } = {}) {
+async function extractNativeYouTube(inputUrl, { lang = 'en', audio = false, title = '', maxDuration = 7200, maxChars = Infinity, fetchImpl = fetch } = {}) {
   const { id, url } = parseYouTubeUrl(inputUrl);
   if (!(await hasCommand(ytDlp()))) throw Object.assign(Error('YouTube extraction is unavailable: yt-dlp is not installed on this server.'), { status: 503, code: 'DEPENDENCY_MISSING' });
   const workDir = mkdtempSync(join(tmpdir(), 'bg-youtube-'));
@@ -184,7 +186,7 @@ export async function extractYouTube(inputUrl, { lang = 'en', audio = false, tit
     let result = null, captionError = null;
     let method = 'YouTube captions';
     if (!audio) {
-      try { result = await extractCaptions(url, workDir, lang, maxDuration); if(!result?.text?.trim())result=null; } catch (error) { if (['DEPENDENCY_MISSING','YOUTUBE_ACCESS_RESTRICTED','YOUTUBE_RATE_LIMIT'].includes(error.code)) throw error; captionError=error.message; console.warn('YouTube captions issue:', error.code||'extraction failed'); }
+      try { result = await extractCaptions(url, workDir, lang, maxDuration); if(!result?.text?.trim())result=null; } catch (error) { if (['DEPENDENCY_MISSING','YOUTUBE_ACCESS_RESTRICTED','YOUTUBE_SERVER_ACCESS','YOUTUBE_RATE_LIMIT'].includes(error.code)) throw error; captionError=error.message; console.warn('YouTube captions issue:', error.code||'extraction failed'); }
     }
     if (!result) {
       if (!audio) console.warn('No YouTube captions found; falling back to audio transcription.');
@@ -210,5 +212,48 @@ export async function extractYouTube(inputUrl, { lang = 'en', audio = false, tit
     };
   } finally {
     rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+// The SDK accepts an origin, not the full transcript endpoint. Only send the
+// TranscriptFetch key to its documented HTTPS origin.
+export function transcriptFetchOrigin(value = process.env.TRANSCRIPTION_URL) {
+  if (!value) return process.env.TRANSCRIPTION_API_KEY?.startsWith('tf_live_') ? 'https://transcriptfetch.com' : null;
+  try {
+    const url = new URL(value);
+    return url.origin === 'https://transcriptfetch.com' && !url.username && !url.password ? url.origin : null;
+  } catch { return null; }
+}
+
+export async function extractYouTube(inputUrl, options = {}) {
+  const { id, url } = parseYouTubeUrl(inputUrl);
+  const { lang = 'en', title = '', maxDuration = 7200, maxChars = Infinity, fetchImpl = fetch, audio = false } = options;
+  try {
+    return await extractNativeYouTube(url, options);
+  } catch (nativeError) {
+    const baseUrl = transcriptFetchOrigin();
+    const apiKey = process.env.TRANSCRIPTION_API_KEY;
+    // Never use a third-party provider for known private/login-gated videos,
+    // or as a way to force audio extraction. Public captions only.
+    if (!baseUrl || !apiKey || audio || nativeError.code === 'YOUTUBE_ACCESS_RESTRICTED' || nativeError.code === 'YOUTUBE_RATE_LIMIT') throw nativeError;
+    try {
+      const client = new TranscriptFetch({ apiKey, baseUrl, fetch: fetchImpl, timeout: 30000, maxRetries: 0 });
+      const result = await client.transcripts.video(id, { mode: 'captions', language: lang, timestamps: false });
+      if (result.videoId !== id || result.platform !== 'youtube' || result.source !== 'captions' ||
+          !Number.isFinite(result.duration) || result.duration > maxDuration || result.duration < 0 ||
+          typeof result.text !== 'string' || !result.text.trim()) {
+        throw Error('No usable public captions within the duration limit.');
+      }
+      const fullText = result.text.trim();
+      const text = fullText.slice(0, maxChars);
+      return { id, url, title: title || result.title || id, text, parts: splitForIngestion(text),
+        method: 'TranscriptFetch captions (language: ' + (result.language || lang) + ')',
+        auto: false, truncated: fullText.length > maxChars, fullLength: fullText.length,
+        note: 'Caption accuracy is not verified; check names and numbers against the video.', source: url };
+    } catch (error) {
+      // Provider errors can contain request details. Never surface raw errors or secrets.
+      console.warn('TranscriptFetch fallback failed:', error?.name || 'Error');
+      throw ytError(nativeError.message + ' TranscriptFetch could not return usable public captions. Provide an authorized transcript or notes instead.');
+    }
   }
 }

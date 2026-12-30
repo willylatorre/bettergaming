@@ -8,7 +8,7 @@ import './landing.css';
 const repository = 'https://github.com/willylatorre/bettergaming';
 const docs = repository + '#readme';
 
-function Mark() {
+export function Mark() {
   return <span className="bg-mark" aria-hidden="true"><span/><span/><span/></span>;
 }
 

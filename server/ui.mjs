@@ -11,10 +11,11 @@ const props={
  Stack:z.strictObject({}),
  FactCard:z.strictObject({title,items:entries(stat,12)}),
  Table:z.strictObject({title,columns:z.array(short).min(2).max(6),rows:entries(z.array(z.string().max(600)).min(2).max(6),20)}),
- PartyBuild:z.strictObject({title,members:entries(z.strictObject({name:short,role:short,equipment:entries(short,8),notes:detail}),8)}),
+ PartyBuild:z.strictObject({title,members:entries(z.strictObject({name:short,role:short,equipment:entries(short,8),alternatives:entries(short,4).optional(),notes:detail}),8)}),
  CharacterProfile:z.strictObject({title,name:short,role:short,element:short.optional(),abilities:entries(short,8).optional(),equipment:entries(short,8).optional(),notes:detail.optional()}),
  EquipmentComparison:z.strictObject({title,items:entries(z.strictObject({name:short,stats:entries(stat,8),tradeoff:detail}),6)}),
  ProgressionPath:z.strictObject({title,rows:entries(z.strictObject({name:short,steps:entries(short,8)}),10)}),
+ RouteStepper:z.strictObject({title,steps:entries(z.strictObject({title:short,detail:detail.optional(),location:short.optional()}),12)}),
  ProgressionTimeline:z.strictObject({title,milestones:entries(z.strictObject({label:short,title:short,detail:detail.optional()}),12)}),
  BossStrategy:z.strictObject({title,phases:entries(z.strictObject({name:short,details:entries(detail,6)}),8)}),
  QuestChecklist:z.strictObject({title,items:entries(z.string().min(1).max(200),12)})
@@ -27,6 +28,7 @@ const descriptions={
  CharacterProfile:'Single character overview with role, element or affinity, key abilities, equipment or visions, and usage or unlock notes.',
  EquipmentComparison:'Compare equipment or build choices side by side using known stats and qualitative tradeoffs.',
  ProgressionPath:'Ordered leveling, unlock, or vision progression steps for each character.',
+ RouteStepper:'Ordered actionable instructions: what to do next, routes, acquisition sequences, combat turns and unlock prerequisites. One action per step.',
  ProgressionTimeline:'Ordered chapter, arc, act or milestone timeline with key events, unlocks and goals at each stage.',
  BossStrategy:'Preparation and fight phases, with expandable strategy details. No spoilers unless requested.',
  QuestChecklist:'A locally interactive checklist of tasks, unlocks, or quest steps; do not mark tasks completed.'
@@ -72,18 +74,19 @@ const example={root:'root',elements:{root:{type:'Stack',props:{},children:['bloc
 const examples={
  FactCard:{title:'Mechanic',items:[{label:'Stagger',value:'Short reference fact'}]},
  Table:{title:'Assignments',columns:['Character','Current assignment','Alternative (if available)'],rows:[['Hero','Example gear','Unknown']]},
- PartyBuild:{title:'Suggested party',members:[{name:'Hero',role:'Tank',equipment:['Sword'],notes:'Why this member fits'}]},
+ PartyBuild:{title:'Suggested party',members:[{name:'Hero',role:'Tank',equipment:['Sword'],alternatives:['Spear'],notes:'Why this member fits'}]},
  CharacterProfile:{title:'Hero overview',name:'Hero',role:'Tank',element:'Light',abilities:['Shield Wall'],equipment:['Sword'],notes:'How to use or unlock this character'},
  EquipmentComparison:{title:'Gear comparison',items:[{name:'Sword A',stats:[{label:'Attack',value:'+10'}],tradeoff:'Higher damage, no defense'}]},
  ProgressionPath:{title:'Progression plan',rows:[{name:'Hero',steps:['Level 1','Level 10','Level 20']}]},
+ RouteStepper:{title:'How to unlock the item',steps:[{title:'Reach the gate',location:'Example area',detail:'Complete the prerequisite'},{title:'Claim the item'}]},
  ProgressionTimeline:{title:'Chapter timeline',milestones:[{label:'Chapter 1',title:'Arrival',detail:'Key event or goal'},{label:'Chapter 2',title:'Unlock',detail:'What changes'}]},
  BossStrategy:{title:'Boss strategy',phases:[{name:'Preparation',details:['What to bring before the fight']}]},
  QuestChecklist:{title:'Next steps',items:['Find the item']}
 };
 export const uiPrompt=[
- 'Answer in concise Markdown with a direct, evidence-backed recommendation. Use a structured UI only when it improves the answer. Do not repeat identical information in prose, Markdown tables and widgets. Keep the key conclusion and qualifications in prose so it remains useful if the widget is unavailable. Prefer one concise Table for multi-row comparisons and item/party assignments, or a standard Markdown table on separate lines (header, separator, one row per line), never both for the same data.',
- 'Choose components by intent: tabular comparison, roster assignments, locations, levels, costs or stats -> Table; actual party lineup with simultaneous compatible equipment -> PartyBuild; one character -> CharacterProfile; equipment/gear tradeoffs with shared attributes -> EquipmentComparison; sequential per-character training -> ProgressionPath; chapter or milestone timeline -> ProgressionTimeline; boss preparation/fight phases -> BossStrategy; actionable tasks -> QuestChecklist; compact reference -> FactCard. Prefer one or two distinct components, only stack more if genuinely useful. Avoid long dense cards for rows that fit a table.',
- 'For builds, distinguish what is unlocked or obtainable from what the player explicitly owns or has equipped. Do not infer inventory from chapter alone. Respect limited copies, slot limits, character availability, prerequisites and mutually exclusive choices. Label alternative options separately; never present alternatives as simultaneous equipment. If the roster or exact values are not verified, say unknown, ask a focused question, or label an assumption. Never make up exact stats, mastery ranks, unlocks or tier ratings. Cross-check conflicts against actual evidence; cite actual sources, not illustrative catalog examples.',
+ 'Default to a very short answer: one direct sentence or the appropriate widget, typically under 80 words of prose. No greeting, introduction, recap, offer to help, follow-up question or conversational filler. Only ask a brief clarification if essential facts are missing and no safe useful answer is possible. Expand only when the user requests detail or the task genuinely needs it. Prefer a structured UI for lists, comparisons, builds, and actionable sequences; do not repeat its content in prose. For a widget-only response use no prose unless a short conclusion, uncertainty or citation is needed. Cite actual evidence in concise Markdown outside the UI.',
+ 'Choose the most useful component: item locations, roster assignments, stats and comparisons -> Table; actual simultaneous party lineup -> PartyBuild; one character -> CharacterProfile; equipment tradeoffs -> EquipmentComparison; sequential training per character -> ProgressionPath; instructions, turn-by-turn combat, routes, how to obtain or unlock something -> RouteStepper; chapter or milestone overview -> ProgressionTimeline; boss preparation and phases -> BossStrategy; independent tasks, missables, quests or collectible goals -> QuestChecklist. For multi-step questions always consider a stepper or checklist rather than a wall of prose. Prefer one component, at most two if distinct. Keep widget titles short and skip introductory text. Each card note should normally be one short sentence; avoid duplicating the title or equipment.',
+ 'For builds, distinguish what is unlocked or obtainable from what the player explicitly owns or has equipped. Do not infer inventory from chapter alone. Respect limited copies, slot limits, character availability, prerequisites and mutually exclusive choices. PartyBuild equipment is the simultaneous recommended loadout; place alternatives in the optional alternatives list, never as simultaneous equipment. If the roster or exact values are not verified, say unknown or label assumptions. Never fabricate stats, mastery ranks, unlocks or tier ratings. Cross-check conflicts against evidence; cite actual sources, not illustrative catalog examples.',
  'Return a complete JSON object, not JSON patches. Required root key "root" with a Stack and 1–5 child IDs "block-1" through "block-5". Every leaf has type, props and children: []. No actions, events, expressions, state, HTML, links or extra properties. Use literal strings. The fence label must be exactly bettergaming-ui.',
  'Example format (illustrative, not game evidence):\n```bettergaming-ui\n'+JSON.stringify(example)+'\n```',
  'Available leaf components (intent, props JSON Schema, and literal prop shape example — all values illustrative, not game evidence):',
@@ -95,5 +98,11 @@ export function splitAnswer(text){
  const content=text.slice(0,fence.index).trim();
  const remainder=text.slice(fence.index+fence[0].length);
  const end=remainder.indexOf('```');
- return {content,ui:end<0?null:parseUi(remainder.slice(0,end).trim())};
+ const ui=end<0?null:parseUi(remainder.slice(0,end).trim());
+ return {content:content||(!ui?'Unable to render this answer. Please try again.':''),ui};
+}
+
+// Keep widget-only answers meaningful to the next model turn and background jobs.
+export function answerContext(content,ui){
+ return content?.trim()?content:ui?JSON.stringify(ui).slice(0,4000):'';
 }
