@@ -1,6 +1,8 @@
 import React,{useEffect,useState} from 'react';
 import {BookOpen,Check,ChevronRight,ExternalLink,FileText,Gamepad2,GitPullRequest,Globe,Lock,Plus,Search,ArrowLeft,Download,X} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import {Collapsible,CollapsibleTrigger,CollapsiblePanel} from '@ui-sdk/react/collapsible';
+import {NavigationDrawer,useSmallViewport} from './navigation-drawer.jsx';
 import {Header} from './landing.jsx';
 import {api} from './api.mjs';
 import {genresFor,filterGames,releaseLabel,documentGroups,documentLabel,filterDocumentGroups,initialDocument} from './catalog.mjs';
@@ -38,7 +40,8 @@ function LinkRows({items,empty}){return items?.length?<div className="rows">{ite
 export function KnowledgeReader({detail,onContribute,renderDocumentFooter,showExport=true,emptyTitle='No published documents yet',emptyText='Check the community resources while more knowledge is added.',pendingPaths=new Set(),loadDocument,publicContributions=false,me=null,notify,refreshKey=0,onChanged}){
  const docs=detail.documents||[],groups=documentGroups(docs);
  const [selected,setSelected]=useState(()=>initialDocument(docs,location.hash)),[section,setSection]=useState('document'),[doc,setDoc]=useState(null),[docLoading,setDocLoading]=useState(false),[docError,setDocError]=useState('');
- const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(()=>new Set()),[composer,setComposer]=useState('');
+ const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(()=>new Set()),[composer,setComposer]=useState(''),[drawer,setDrawer]=useState(false);
+ const compact=useSmallViewport('(max-width: 1100px)');
  const selectedMeta=docs.find(d=>d.path===selected);
  useEffect(()=>setComposer(''),[selected]);
  const normalizedQuery=query.trim(),visibleGroups=filterDocumentGroups(groups,normalizedQuery),visibleCount=visibleGroups.reduce((n,g)=>n+g.documents.length,0);
@@ -56,22 +59,21 @@ export function KnowledgeReader({detail,onContribute,renderDocumentFooter,showEx
  function toggleGroup(key){setCollapsed(old=>{const next=new Set(old);if(next.has(key))next.delete(key);else next.add(key);return next})}
  function changeQuery(value){setQuery(value);if(value.trim()&&!normalizedQuery)setCollapsed(new Set())}
  function expandCategory(path){const key=path.includes('/')?path.split('/')[0]:'';setCollapsed(old=>{if(!old.has(key))return old;const next=new Set(old);next.delete(key);return next})}
- function openDoc(path){setSelected(path);setSection('document');expandCategory(path);history.replaceState({},'',location.pathname+location.search+'#doc='+encodeURIComponent(path))}
- function openSection(name){setSection(name);history.replaceState({},'',location.pathname+location.search)}
+ function openDoc(path){setSelected(path);setSection('document');setDrawer(false);expandCategory(path);history.replaceState({},'',location.pathname+location.search+'#doc='+encodeURIComponent(path))}
+ function openSection(name){setSection(name);setDrawer(false);history.replaceState({},'',location.pathname+location.search)}
  function download(){if(!doc)return;const url=URL.createObjectURL(new Blob([doc.markdown,doc.license?'\n\n---\nOriginal guide text · '+doc.license+' (https://creativecommons.org/licenses/by-sa/4.0/) · BetterGaming contributors · https://bettergaming.dev/games/'+detail.game.id+'#doc='+encodeURIComponent(doc.path)+'\n':''],{type:'text/markdown;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=doc.path.split('/').at(-1);a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
- return <div className="knowledge-reader">
-  <aside className="knowledge-sidebar" aria-label="Knowledge categories">
+ const navigation=<aside className="knowledge-sidebar" aria-label="Knowledge categories">
    <nav aria-label="Knowledge documents">
     <div className="knowledge-nav-heading"><BookOpen size={17}/><h2>Knowledge</h2><span>{normalizedQuery?visibleCount+' / '+docs.length:docs.length}</span></div>
     <label className="knowledge-search"><Search size={15} aria-hidden="true"/><input type="search" aria-label="Filter documents" placeholder="Filter documents…" value={query} onChange={e=>changeQuery(e.target.value)}/>{query&&<button type="button" onClick={()=>changeQuery('')} aria-label="Clear document filter"><X size={14}/></button>}</label>
     {visibleGroups.map(group=>{
-     const isCollapsed=collapsed.has(group.key),listId='knowledge-group-'+group.key;
-     return <div className={'knowledge-group'+(isCollapsed?' collapsed':'')} key={group.key}>
-      <button type="button" className="knowledge-group-toggle" aria-expanded={!isCollapsed} aria-controls={listId} onClick={()=>toggleGroup(group.key)}><ChevronRight size={13} aria-hidden="true"/><span>{group.label}</span><small>{group.documents.length}</small></button>
-      <div className="knowledge-group-docs" id={listId} hidden={isCollapsed}>
+     const isCollapsed=collapsed.has(group.key);
+     return <Collapsible className={'knowledge-group'+(isCollapsed?' collapsed':'')} key={group.key} open={!isCollapsed} onOpenChange={()=>toggleGroup(group.key)}>
+      <CollapsibleTrigger className="knowledge-group-toggle"><ChevronRight size={13} aria-hidden="true"/><span>{group.label}</span><small>{group.documents.length}</small></CollapsibleTrigger>
+      <CollapsiblePanel className="knowledge-group-docs">
        {group.documents.map(d=><button key={d.path} className={'knowledge-nav-item '+(section==='document'&&selected===d.path?'current':'')} aria-current={section==='document'&&selected===d.path?'page':undefined} onClick={()=>openDoc(d.path)} title={d.path}><FileText size={15}/><span>{documentLabel(d.path)}</span>{pendingPaths.has(d.path)&&<small className="knowledge-pending">Pending review</small>}</button>)}
-      </div>
-     </div>;
+      </CollapsiblePanel>
+     </Collapsible>;
     })}
     {normalizedQuery&&!visibleGroups.length&&<p className="knowledge-empty" role="status">No documents match “{normalizedQuery}”.</p>}
    </nav>
@@ -82,7 +84,9 @@ export function KnowledgeReader({detail,onContribute,renderDocumentFooter,showEx
     {publicContributions&&<button className={'knowledge-nav-item '+(section==='submissions'?'current':'')} aria-current={section==='submissions'?'page':undefined} onClick={()=>openSection('submissions')}><GitPullRequest size={15}/><span>Community submissions</span></button>}
     {showExport&&<a className="knowledge-nav-item" href={'/api/community/games/'+detail.game.id+'/export'} download><Download size={15}/><span>Export all (JSON)</span></a>}
    </nav>
-  </aside>
+  </aside>;
+ return <div className={'knowledge-reader'+(compact?' compact':'')}>
+  {compact?<div className="knowledge-mobile-bar"><NavigationDrawer open={drawer} onOpenChange={setDrawer} title={detail.game.title+' knowledge'} trigger={<><BookOpen size={16}/> Browse knowledge <span>({docs.length})</span></>}>{navigation}</NavigationDrawer><span>{section==='document'&&selected?documentLabel(selected):section==='hubs'?'KnowledgeHub':section==='sources'?'Sources':'Submissions'}</span></div>:navigation}
  <section className="knowledge-pane">{section==='document'?doc?<><div className="knowledge-document-toolbar"><div><span className="knowledge-path">{doc.path}</span><span className="knowledge-revision">Revision {doc.revision}</span>{doc.license&&<span className="knowledge-license">{doc.license}</span>}{pendingPaths.has(doc.path)&&<span className="knowledge-pending-badge">Pending review</span>}</div><div className="knowledge-toolbar-actions">{publicContributions&&(me?<><button className="secondary" onClick={()=>setComposer('edit')}><Plus size={16}/> Suggest edit</button><button className="secondary" onClick={()=>setComposer('note')}>Add note</button><button className="secondary" onClick={()=>setComposer('report')}>Report problem</button></>:<a className="secondary" href={signInUrl(typeof location!=='undefined'?location.pathname+location.search+location.hash:'/games/'+detail.game.id)}>Sign in to contribute</a>)}{onContribute&&<button className="secondary" onClick={()=>onContribute(doc.path)}><Plus size={16}/> Contribute</button>}<button className="secondary" onClick={download}><Download size={16}/> Markdown</button></div></div>{publicContributions&&composer&&<div className="contribution-form-wrap"><ContributionForm game={detail.game} doc={doc} kind={composer} onClose={()=>setComposer('')} onSubmitted={()=>onChanged?.()} notify={notify}/></div>}<article className="knowledge-markdown"><ReactMarkdown>{doc.markdown}</ReactMarkdown>{doc.license&&<p className="knowledge-attribution">Original guide text · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">{doc.license}</a> · BetterGaming contributors</p>}</article>{renderDocumentFooter&&<div className="knowledge-doc-footer">{renderDocumentFooter(doc)}</div>}</>:docError?<div className="knowledge-markdown"><p className="error" role="alert">{docError}</p></div>:selected?<div className="knowledge-markdown"><p className="muted" role="status">{docLoading?'Loading document…':'Preparing document…'}</p></div>:<div className="knowledge-markdown"><h1>{emptyTitle}</h1><p className="muted">{emptyText}</p></div>:section==='hubs'?<article className="knowledge-markdown"><h1>KnowledgeHub</h1><p className="muted">Prioritized resources used when curated knowledge is incomplete.</p><LinkRows items={detail.hubs} empty="No KnowledgeHub links yet."/></article>:section==='sources'?<article className="knowledge-markdown"><h1>Community sources</h1><LinkRows items={detail.sources} empty="No approved source bookmarks yet."/></article>:section==='submissions'?<article className="knowledge-markdown"><h1>Community submissions</h1><p className="muted">Proposals, notes and reports from signed-in readers. They are pending and unverified until reviewed.</p><SubmissionsPanel gameId={detail.game.id} me={me} refreshKey={refreshKey} onUpdated={onChanged} notify={notify}/></article>:<div className="knowledge-markdown"><h1>{emptyTitle}</h1><p className="muted">{emptyText}</p></div>}</section></div>;
 }
 export function TextDiff({before='',after=''}){

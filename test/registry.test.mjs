@@ -37,3 +37,16 @@ test('community review renders added and removed lines and pending source status
   assert.match(anonCard,/Sign in to vote up/);assert.match(anonCard,/\/sign-in\?return=/);
  }finally{await vite.close()}
 });
+test('responsive drawer uses an accessible dialog trigger and knowledge categories use disclosure buttons',async()=>{
+ const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
+ const previous=globalThis.location;
+ try{
+  const {NavigationDrawer}=await vite.ssrLoadModule('/web/navigation-drawer.jsx');
+  const {KnowledgeReader}=await vite.ssrLoadModule('/web/community.jsx');
+  const drawer=renderToStaticMarkup(React.createElement(NavigationDrawer,{open:false,onOpenChange:()=>{},title:'Game knowledge',trigger:'Browse knowledge'},'Navigation'));
+  assert.match(drawer,/Browse knowledge/);assert.match(drawer,/<button/);assert.match(drawer,/aria-haspopup="dialog"/);
+  globalThis.location={hash:''};
+  const html=renderToStaticMarkup(React.createElement(KnowledgeReader,{detail:{game:{id:'ff',title:'Game'},documents:[{path:'bosses/strategies.md',revision:1},{path:'characters/rain.md',revision:1}]}}));
+  assert.match(html,/Knowledge documents/);assert.match(html,/aria-expanded="true"/);assert.match(html,/Strategies/);assert.match(html,/Rain/);
+ }finally{if(previous===undefined)delete globalThis.location;else globalThis.location=previous;await vite.close()}
+});
