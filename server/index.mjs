@@ -26,7 +26,7 @@ import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from '.
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
 import {clientAddress,networkBucket,enforceRate,enforceChatDailyRates,cleanRateLimits,reserveChatLease,releaseChatLease} from './rate-limits.mjs';
 import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,loadChatContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory,clearPlayerMemory} from './memory-items.mjs';
-import {createGame,getVisibleGame,getVisibleGameWithMembership,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,readProposal,voteProposal,reviewProposal} from './community.mjs';
+import {createGame,promoteLocalGame,getVisibleGame,getVisibleGameWithMembership,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,readProposal,voteProposal,reviewProposal} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
@@ -112,11 +112,12 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  if(path==='/api/games'&&method==='POST'){
   const i=z.object({id:gameIdSchema,title:z.string().trim().min(1).max(120),genre:z.string().max(120),description:z.string().max(500),scope:z.enum(['local','community']),logo:logoSchema.optional(),releaseDate:z.iso.date().optional()}).parse(await body(req));
   const created=await createGame(p.id,i);
-  if(p.admin&&i.scope==='community'&&created.status==='review'){
-   const job=(await query("SELECT id FROM jobs WHERE game_id=$1 AND kind='game' AND status='review' ORDER BY created_at DESC LIMIT 1",[created.id])).rows[0];
-   if(job){const result=await reviewContribution(job.id,p.id,'approve');created.status=result?.status==='publishing'?'review':'published';}
-  }
   return json(res,201,created);
+ }
+ const promotionRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/promote$/);
+ if(promotionRoute&&method==='POST'){
+  const input=z.object({confirm:z.literal(true),genre:z.string().trim().max(120),description:z.string().trim().max(500),releaseDate:z.iso.date().optional()}).parse(await body(req));
+  return json(res,201,await promoteLocalGame(p.id,gameIdSchema.parse(promotionRoute[1]),input));
  }
  const proposalRoute=path.match(/^\/api\/community\/games\/([a-z0-9-]+)\/proposals$/);
  if(proposalRoute&&method==='POST'){

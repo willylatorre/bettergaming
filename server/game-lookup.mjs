@@ -1,4 +1,6 @@
 import { query } from './store.mjs';
+import {gameSlug,gameIdentity} from './game-identity.mjs';
+export {gameSlug};
 import { visibleGames, gameFields } from './community.mjs';
 
 const headers = {
@@ -8,26 +10,14 @@ const headers = {
 
 const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
 
-export function gameSlug(title) {
-  return clean(title)
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60) || 'game';
-}
-
 export function existingGameFor(games, candidate) {
   if (!games?.length || !candidate?.title) return null;
-  const title = clean(candidate.title).toLowerCase();
+  const title = gameIdentity(candidate.title);
   const slug = gameSlug(candidate.title);
   const createdId = new RegExp('^' + slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-[a-f0-9]{8}$');
   return games.find(game =>
-    clean(game.title).toLowerCase() === title ||
-    gameSlug(game.title) === slug ||
-    game.id === slug ||
-    createdId.test(game.id)
+    gameIdentity(game.title) === title ||
+    (slug !== 'game' && (gameSlug(game.title) === slug || game.id === slug || createdId.test(game.id)))
   ) || null;
 }
 
