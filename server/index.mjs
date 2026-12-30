@@ -1,4 +1,4 @@
-import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,gitCommit} from './community-git.mjs';
+import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,linksFor,gitCommit} from './community-git.mjs';
 import {publicationTick,retryPublication,publicationStatus} from './community-publication.mjs';
 import {transcriptFetchOrigin} from './youtube.mjs';
 import { createServer } from 'node:http';
@@ -87,7 +87,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
    if(viewer){game=(await query('SELECT '+gameFields+" FROM games g WHERE g.id=$1 AND g.owner_id=$2 AND g.scope='community' AND g.publication='pending'",[id,viewer.id])).rows[0];if(game)preview='pending';}
   }
   if(!game)return json(res,404,{error:'Game not found'});
-  return json(res,200,{game,preview,documents:await documentsFor(query,id,game),hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[id])).rows,sources:(await query('SELECT title,url,kind FROM knowledge_sources WHERE game_id=$1 ORDER BY title',[id])).rows});
+  return json(res,200,{game,preview,documents:await documentsFor(query,id,game),hubs:(await linksFor(query,id,game,'hub')).map(({url,title})=>({url,title})),sources:(await linksFor(query,id,game,'source')).map(({title,url,kind})=>({title,url,kind}))});
  }
  if(path==='/api/community/submissions'&&method==='GET'){
   const params=new URL(req.url,'http://localhost').searchParams,rawGame=params.get('game'),viewer=await getPlayer(req).catch(()=>null);
@@ -179,13 +179,13 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  }
  const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents|sources|source-status|hubs)$/);
  if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGameWithMembership(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});
-  if(action==='source-status'&&method==='GET')return json(res,200,await getSourceStatus(p.id,game));
+  if(action==='source-status'&&method==='GET')return json(res,200,await getSourceStatus(p.id,game,gameRecord));
   if(!gameRecord.in_library)await ensurePlayerGame(p.id,game);
   if(action==='state'&&method==='GET'){
-   const [summary,items,history,sources]=await Promise.all([memory(p.id,game),listMemoryItems(p.id,game),query('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game]),getSourceStatus(p.id,game)]);
+   const [summary,items,history,sources]=await Promise.all([memory(p.id,game),listMemoryItems(p.id,game),query('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game]),getSourceStatus(p.id,game,gameRecord)]);
    return json(res,200,{gameId:game,...summary,items,messages:history.rows.reverse(),...sources});
   }
-  if(action==='sources'&&method==='GET')return json(res,200,(await query('SELECT id,url,title,kind,thumbnail,created_at FROM knowledge_sources WHERE game_id=$1 ORDER BY created_at DESC',[game])).rows);
+  if(action==='sources'&&method==='GET')return json(res,200,await linksFor(query,game,gameRecord,'source'));
   if(action==='sources'&&method==='POST'){
    const input=z.union([z.object({id:z.uuid()}),linkSchema]).parse(await body(req));
    if('url' in input)return json(res,202,await submitLink(p.id,game,input));
@@ -194,7 +194,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
    if(!source)return json(res,404,{error:'Source not found in your conversation'});
    return json(res,200,await submitLink(p.id,game,source));
   }
-  if(action==='hubs'&&method==='GET')return json(res,200,(await query('SELECT id,url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY title',[game])).rows);
+  if(action==='hubs'&&method==='GET')return json(res,200,await linksFor(query,game,gameRecord,'hub'));
   if(action==='hubs'&&method==='POST')return json(res,202,await submitLink(p.id,game,linkSchema.parse(await body(req)),'hub'));
   if(action==='documents'&&method==='GET'){
    const docPath=new URL(req.url,'http://localhost').searchParams.get('path');
