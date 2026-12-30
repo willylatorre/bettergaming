@@ -50,3 +50,18 @@ test('responsive drawer uses an accessible dialog trigger and knowledge categori
   assert.match(html,/Knowledge documents/);assert.match(html,/aria-expanded="false"/);assert.match(html,/Bosses/i);assert.match(html,/Characters/i);assert.doesNotMatch(html,/aria-expanded="true"/);
  }finally{if(previous===undefined)delete globalThis.location;else globalThis.location=previous;await vite.close()}
 });
+test('Markdown and JSON Render produce real accessible tables, including formatted cells',async()=>{
+ const vite=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},esbuild:{jsx:'automatic'},appType:'custom'});
+ try{
+  const {Markdown}=await vite.ssrLoadModule('/web/markdown.jsx');
+  const {Generative}=await vite.ssrLoadModule('/web/game-ui.jsx');
+  const text='## Picks\n\n| Hero | Why |\n| --- | --- |\n| **Rain** | A \\| B |\n| Lasswell | [Guide](https://example.com) |\n\nEnd.';
+  const html=renderToStaticMarkup(React.createElement(Markdown,null,text));
+  assert.match(html,/<table>/);assert.match(html,/<th scope="col">Hero<\/th>/);assert.match(html,/<strong>Rain<\/strong>/);assert.match(html,/A \| B/);assert.match(html,/End\./);assert.doesNotMatch(html,/\| --- \|/);
+  const raw=renderToStaticMarkup(React.createElement(Markdown,null,'\x60\x60\x60\n| A | B |\n| --- | --- |\n\x60\x60\x60'));
+  assert.match(raw,/<pre>/);assert.doesNotMatch(raw,/<table>/);
+  const table={root:'root',elements:{root:{type:'Stack',props:{},children:['block-1']},'block-1':{type:'Table',props:{title:'Assignments',columns:['Hero','Vision'],rows:[['Rain','Unknown']]},children:[]}}};
+  const widget=renderToStaticMarkup(React.createElement(Generative,{ui:table}));
+  assert.match(widget,/Assignments/);assert.match(widget,/<th scope="row">Rain<\/th>/);assert.match(widget,/<td>Unknown<\/td>/);
+ }finally{await vite.close()}
+});

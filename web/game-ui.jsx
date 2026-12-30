@@ -2,7 +2,7 @@ import React,{useMemo,useState} from 'react';
 import {defineRegistry,JSONUIProvider,Renderer} from '@json-render/react';
 import {Checkbox,CheckboxIndicator} from '@ui-sdk/react/checkbox';
 import {Accordion,AccordionHeader,AccordionItem,AccordionPanel,AccordionTrigger} from '@ui-sdk/react/accordion';
-import {ArrowRight,Check,ChevronDown,Shield,Users,Swords,Route,ListChecks,BookOpen,UserRound,Milestone} from 'lucide-react';
+import {ArrowRight,Check,ChevronDown,Shield,Users,Swords,Route,ListChecks,BookOpen,UserRound,Milestone,Table2} from 'lucide-react';
 import {gameCatalog,normalizeUi} from '../server/ui.mjs';
 
 function Widget({title,icon:Icon,children}){
@@ -10,6 +10,9 @@ function Widget({title,icon:Icon,children}){
 }
 function FactCard({props}){
  return <Widget title={props.title} icon={BookOpen}><dl className="game-facts">{props.items.map((item,i)=><div key={i}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></Widget>;
+}
+function Table({props}){
+ return <Widget title={props.title} icon={Table2}><div className="comparison-table-wrap" tabIndex={0} role="region" aria-label={props.title}><table className="comparison-table game-data-table"><thead><tr>{props.columns.map((column,i)=><th key={i} scope="col">{column}</th>)}</tr></thead><tbody>{props.rows.map((row,i)=><tr key={i}>{row.map((cell,j)=>j===0?<th scope="row" key={j}>{cell}</th>:<td key={j}>{cell}</td>)}</tr>)}</tbody></table></div></Widget>;
 }
 function PartyBuild({props}){
  return <Widget title={props.title} icon={Users}><div className="party-grid">{props.members.map((member,i)=><article key={i} className="party-member"><div className="party-member-title"><span className="member-avatar" aria-hidden="true">{member.name.trim().charAt(0).toUpperCase()}</span><div><h4>{member.name}</h4><span className="member-role">{member.role}</span></div></div><div className="equipment-list" aria-label="Equipment or Visions">{member.equipment.map((item,j)=><span key={j}>{item}</span>)}</div><p>{member.notes}</p></article>)}</div></Widget>;
@@ -46,7 +49,7 @@ function QuestChecklist({props}){
 }
 const {registry}=defineRegistry(gameCatalog,{components:{
  Stack:({children})=><div className="game-widget-stack">{children}</div>,
- FactCard,PartyBuild,CharacterProfile,EquipmentComparison,ProgressionPath,ProgressionTimeline,BossStrategy,QuestChecklist
+ FactCard,Table,PartyBuild,CharacterProfile,EquipmentComparison,ProgressionPath,ProgressionTimeline,BossStrategy,QuestChecklist
 }});
 export function Generative({ui}){
  const spec=useMemo(()=>normalizeUi(ui),[ui]);

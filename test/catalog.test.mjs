@@ -12,12 +12,12 @@ test('JSON Render catalog includes the complete gaming vocabulary',()=>{
  const referenceSpec=spec(block('FactCard',{title:'Mechanic',items:[{label:'Stagger',value:'Closes the break gauge'}]}),checklist,block('ProgressionPath',{title:'Vision training',rows:[{name:'Hero',steps:['Level 1','Level 4']}]}));
  assert.deepEqual(ui.normalizeUi(referenceSpec),referenceSpec);
  assert.ok(ui.uiPrompt.includes('PartyBuild'));
- assert.match(ui.uiPrompt,/expected, not optional/);
+ assert.match(ui.uiPrompt,/Do not repeat identical information/);
  assert.match(ui.uiPrompt,/CharacterProfile/);
  assert.match(ui.uiPrompt,/ProgressionTimeline/);
  assert.match(ui.uiPrompt,/Example props:/);
  const names=ui.gameCatalog.componentNames;
- assert.deepEqual(names.sort(),['BossStrategy','CharacterProfile','EquipmentComparison','FactCard','PartyBuild','ProgressionPath','ProgressionTimeline','QuestChecklist','Stack'].sort());
+ assert.deepEqual(names.sort(),['BossStrategy','CharacterProfile','EquipmentComparison','FactCard','PartyBuild','ProgressionPath','ProgressionTimeline','QuestChecklist','Stack','Table'].sort());
 });
 test('catalog rejects actions, dynamic props, unknown types, cyclic trees and oversized payloads',()=>{
  assert.equal(typeof ui.normalizeUi,'function');
@@ -43,4 +43,11 @@ test('fenced spec is removed from prose even if the JSON is incomplete',()=>{
  const good=spec(checklist);
  assert.deepEqual(ui.splitAnswer('Answer\n\x60\x60\x60bettergaming-ui\n'+JSON.stringify(good)+'\n\x60\x60\x60'),{content:'Answer',ui:good});
  assert.deepEqual(ui.splitAnswer('Answer\n\x60\x60\x60bettergaming-ui\n{"root":'),{content:'Answer',ui:null});
+});
+
+test('table catalog enforces rectangular bounded output',()=>{
+ const valid=spec(block('Table',{title:'Comparison',columns:['Option','Reason'],rows:[['A','Known'],['B','Unknown']]}));
+ assert.deepEqual(ui.normalizeUi(valid),valid);
+ assert.equal(ui.normalizeUi(spec(block('Table',{title:'Broken',columns:['Option','Reason'],rows:[['A','Known','Extra']]}))),null);
+ assert.match(ui.uiPrompt,/Do not infer inventory from chapter alone/);
 });

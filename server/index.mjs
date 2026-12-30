@@ -16,7 +16,7 @@ import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
 import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} from './transcription-limits.mjs';
-import {extractYouTube} from './youtube.mjs';
+import {youtubeJobs} from './youtube-jobs.mjs';
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
 import {clientAddress,networkBucket,enforceRate,cleanRateLimits,reserveChatLease,releaseChatLease} from './rate-limits.mjs';
@@ -276,9 +276,10 @@ const server=createServer(async(req,res)=>{
  if(path.startsWith('/api/admin/')){if(!p.admin)return json(res,403,{error:'Admin only'});
   if(path==='/api/admin/youtube/extract'&&method==='POST'){
    const i=z.object({url:z.string().trim().min(10).max(2000),lang:z.string().regex(/^[a-z]{2}(?:-[A-Za-z]{2})?$/).optional().default('en'),audio:z.boolean().optional()}).parse(await body(req));
-   const result=await extractYouTube(i.url,{lang:i.lang,audio:!!i.audio,maxChars:120000});
-   return json(res,200,{text:result.text,title:result.title,videoId:result.id,source:result.url,method:result.method,auto:result.auto,truncated:result.truncated,fullLength:result.fullLength});
+   return json(res,202,youtubeJobs.start(p.id,i));
   }
+  const youtubeJob=path.match(/^\/api\/admin\/youtube\/extract\/([a-f0-9-]{36})$/);
+  if(youtubeJob&&method==='GET')return json(res,200,youtubeJobs.read(p.id,youtubeJob[1]));
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
   if(gap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,gap[1],p.id]);return json(res,200,{ok:true});}

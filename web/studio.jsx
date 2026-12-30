@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, ExternalLink, FileText, Globe, Lock, Plus, Save, Search, Send } from 'lucide-react';
 import { GameLogo, KnowledgeReader, TextDiff } from './community.jsx';
 import { RevisionHistory } from './revision-history.jsx';
@@ -337,6 +337,9 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
   const [busy, setBusy] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeBusy, setYoutubeBusy] = useState(false);
+  const [youtubeError,setYoutubeError]=useState(''),[youtubeNotice,setYoutubeNotice]=useState(''),[youtubeResult,setYoutubeResult]=useState(null);
+  const youtubeRun=useRef(0);
+  useEffect(()=>()=>{youtubeRun.current++},[game]);
   const [newGame, setNewGame] = useState(false);
   const [linkType, setLinkType] = useState('hubs');
   const [editing, setEditing] = useState(null);
@@ -416,17 +419,29 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
 
   async function extractYoutube() {
     if (!youtubeUrl.trim()) return;
-    setYoutubeBusy(true);
+    const run=++youtubeRun.current;
+    setYoutubeBusy(true);setYoutubeError('');setYoutubeNotice('Starting extraction…');setYoutubeResult(null);
     try {
-      const result = await api('/api/admin/youtube/extract', { url: youtubeUrl.trim() });
-      setSource(result.source);
-      setText(result.text);
-      setFetchSource(false);
-      notify('YouTube transcript ready (' + result.method + ') — review and ' + (isLocal ? 'Process & save' : 'choose a private game before saving'));
+      let job=await api('/api/admin/youtube/extract',{url:youtubeUrl.trim()});
+      if(run!==youtubeRun.current)return;
+      if(job.status==='running')setYoutubeNotice('Extracting captions or transcribing audio. Long videos can take several minutes.');
+      const deadline=Date.now()+30*60_000;
+      while(job.status==='running'){
+        if(Date.now()>deadline)throw Error('Extraction is still running. Retry this URL to check its progress.');
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        if(run!==youtubeRun.current)return;
+        job=await api('/api/admin/youtube/extract/'+job.id);
+        if(run!==youtubeRun.current)return;
+      }
+      if(job.status!=='completed')throw Error(job.error||'Extraction failed.');
+      const result=job.result;
+      setYoutubeResult(result);
+      setYoutubeNotice('Transcript ready: '+result.method+(result.truncated?' — truncated to the maximum draft length.':'')+' Review before saving.');
+      notify('YouTube transcript ready for review');
     } catch (error) {
-      notify(error.message);
+      if(run===youtubeRun.current){setYoutubeError(error.message);setYoutubeNotice('');}
     } finally {
-      setYoutubeBusy(false);
+      if(run===youtubeRun.current)setYoutubeBusy(false);
     }
   }
 
@@ -779,14 +794,18 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
                         <input
                           type="url"
                           value={youtubeUrl}
-                          onChange={event => setYoutubeUrl(event.target.value)}
+                          disabled={youtubeBusy}
+                          onChange={event => {setYoutubeUrl(event.target.value);setYoutubeError('');setYoutubeNotice('');setYoutubeResult(null)}}
                           placeholder="https://www.youtube.com/watch?v=…"
                         />
                       </label>
                       <button type="button" className="secondary" disabled={youtubeBusy || !youtubeUrl.trim()} onClick={extractYoutube}>
                         {youtubeBusy ? 'Extracting…' : 'Extract YouTube transcript'}
                       </button>
-                      <small>Runs on the server with yt-dlp (captions first; optional audio transcription). Use a private Local game to keep the result to yourself.</small>
+                      {youtubeError&&<div className="error" role="alert">{youtubeError}</div>}
+                      {youtubeNotice&&<p className="muted" role="status">{youtubeNotice}</p>}
+                      {youtubeResult&&<button type="button" className="secondary" onClick={()=>{setSource(youtubeResult.source);setText(current=>current.trim()?current+'\n\n'+youtubeResult.text:youtubeResult.text);setFetchSource(false);setYoutubeResult(null);setYoutubeNotice('Transcript added to your draft. Review before saving.')}}>{text.trim()?'Append transcript to draft':'Use transcript in draft'}</button>}
+                      <small>Extract authorized spoken content only. Captions first, with audio transcription as fallback. Review the result before saving; use a private Local game to keep it private.</small>
                     </div>
                   )}
                   <SearchSelect
