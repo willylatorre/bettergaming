@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as model from '../server/model.mjs';
+import {EventEmitter} from 'node:events';
+import {traceRequest,markPerf} from '../server/performance.mjs';
 
 const textModel=(id,parameters,pricing={prompt:'0.00000025',completion:'0.0000008'})=>({id,name:id,architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:parameters,pricing});
 test('OpenRouter catalog exposes text models, MCP compatibility, and per-million prices',()=>{
@@ -54,7 +56,9 @@ test('agent tool adapter scopes real MCP requests to the active game',async()=>{
   assert.deepEqual(events.slice(-2),[{type:'tool-start',name:'search_knowledge',id:'aborted-call'},{type:'tool-end',id:'aborted-call',ok:false}]);
  }finally{await client.close();await server.close();}
 });
-test('retrieval-first answers use one provider generation while misses, complex requests and unresolved evidence retain the agent',async()=>{
+test('retrieval-first answers use one provider generation while misses, complex requests and unresolved evidence retain the agent',async t=>{
+ const prior=process.env.CHAT_PROVIDER_SORT,priorSample=process.env.PERF_SAMPLE_RATE;t.after(()=>{if(prior===undefined)delete process.env.CHAT_PROVIDER_SORT;else process.env.CHAT_PROVIDER_SORT=prior;if(priorSample===undefined)delete process.env.PERF_SAMPLE_RATE;else process.env.PERF_SAMPLE_RATE=priorSample;});
+ process.env.PERF_SAMPLE_RATE='1';const logs=[];t.mock.method(console,'info',line=>logs.push(line));let scenario=0;
  const {OpenRouter,HTTPClient}=await import('@openrouter/sdk');
  const {McpServer}=await import('@modelcontextprotocol/sdk/server/mcp.js');
  const {z}=await import('zod');
@@ -69,6 +73,8 @@ test('retrieval-first answers use one provider generation while misses, complex 
   {question:'Which one should I level next?',prefetch:false,rows:[sourced],providerTool:true},
   {question:'Find a video guide for the chapter 3 dungeon.',prefetch:false,rows:[sourced],providerTool:true}
  ]){
+  const sort=[undefined,'latency','throughput','price','invalid',undefined][scenario++];
+  if(sort===undefined)delete process.env.CHAT_PROVIDER_SORT;else process.env.CHAT_PROVIDER_SORT=sort;
   const server=new McpServer({name:'fixture',version:'1'}),lookups=[];
   server.registerTool('search_knowledge',{inputSchema:{game:z.string(),query:z.string()}},async args=>{
    assert.equal(args.game,'active-game');lookups.push(args.query);
@@ -80,7 +86,7 @@ test('retrieval-first answers use one provider generation while misses, complex 
   const router=new OpenRouter({apiKey:'test-key',retryConfig:{strategy:'none'},httpClient:new HTTPClient({fetcher:async request=>{
    const payload=await request.json();requests.push(payload);const useTool=providerTool&&requests.length===1;
    const item=useTool?call:message;
-   const response={id:'resp_'+requests.length,object:'response',created_at:1,completed_at:2,status:'completed',error:null,incomplete_details:null,instructions:null,model:'vendor/test',output:[item],metadata:{},max_output_tokens:3500,parallel_tool_calls:true,temperature:null,top_p:null,frequency_penalty:null,presence_penalty:null,tool_choice:'auto',tools:[],usage:{input_tokens:10,input_tokens_details:{cached_tokens:0},output_tokens:5,output_tokens_details:{reasoning_tokens:0},total_tokens:15,cost:0.001}};
+   const response={id:'resp_'+requests.length,object:'response',created_at:1,completed_at:2,status:'completed',error:null,incomplete_details:null,instructions:null,model:'vendor/test',output:[item],metadata:{},max_output_tokens:3500,parallel_tool_calls:true,temperature:null,top_p:null,frequency_penalty:null,presence_penalty:null,tool_choice:'auto',tools:[],usage:{input_tokens:10,input_tokens_details:{cached_tokens:4},output_tokens:5,output_tokens_details:{reasoning_tokens:0},total_tokens:15,cost:0.001}};
    const events=[{type:'response.created',response:{...response,status:'in_progress',output:[]}},
     {type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress'}},
     ...(!useTool?[{type:'response.output_text.delta',item_id:'msg_1',output_index:0,content_index:0,delta:final,logprobs:[]}]:[]),
@@ -88,15 +94,20 @@ test('retrieval-first answers use one provider generation while misses, complex 
    return new Response(events.map((event,i)=>'data: '+JSON.stringify({...event,sequence_number:i})+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
   }})});
   const events=[];
-  const answer=await model.chat({c:{key:'test',chat:'vendor/test'},game:'active-game',history:[{role:'user',content:question}],mem:{},emit:e=>events.push(e),router,knowledgeServer:server});
+  const res=Object.assign(new EventEmitter(),{statusCode:200,setHeader(){},write(){},end(){this.writableFinished=true;this.emit('finish')}});
+  const answer=await traceRequest({method:'POST',url:'/api/games/active-game/chat'},res,async()=>{const value=await model.chat({c:{key:'test',chat:'vendor/test'},game:'active-game',history:[{role:'user',content:question}],mem:{},emit:e=>events.push(e),router,knowledgeServer:server});markPerf('persisted');res.end();return value;});
   const confident=prefetch&&rows[0]===sourced;
   assert.equal(requests.length,providerTool?2:1,question);
   assert.equal(requests[0].tool_choice,confident?'auto':'required');
+  assert.ok(requests[0].instructions.includes('Current game: active-game.'));
+  assert.ok(requests[0].instructions.indexOf('Available leaf components')<requests[0].instructions.indexOf('Current game: active-game.'));
+  for(const request of requests){assert.equal(request.provider?.sort,['latency','throughput','price'].includes(sort)?sort:undefined);assert.equal(request.max_output_tokens,3500);}
   assert.deepEqual(lookups,[...(prefetch?['Vision']:[]),...(providerTool?['boss']:[])]);
   assert.equal(JSON.stringify(requests[0].input).includes('Server-prefetched MCP evidence'),confident);
   if(confident)assert.ok(JSON.stringify(requests[0].input).includes(sourced.section_sources[0]));
   if(providerTool){assert.equal(requests[1].tool_choice,'auto');assert.ok(requests[1].input.some(i=>i.type==='function_call_output'));assert.ok(events.some(e=>e.type==='tool-end'&&e.id==='call_1'&&e.ok));}
-  assert.equal(answer.content,final);assert.equal(answer.usage.modelCalls,requests.length);
+  assert.equal(answer.content,final);assert.equal(answer.usage.modelCalls,requests.length);assert.equal(answer.usage.cachedTokens,4*requests.length);assert.equal(answer.usage.cost,.001*requests.length);
+  const trace=JSON.parse(logs.at(-1).slice('BG_PERF '.length));assert.equal(trace.costUsd,answer.usage.cost);assert.equal(trace.costReportedCalls,requests.length);assert.equal(trace.uiResult,'none');assert.equal(trace.cachedTokens,answer.usage.cachedTokens);
   assert.equal(answer.evidence[0]?.path,sourced.path);
   assert.ok(events.some(e=>e.type==='delta'));
  }
