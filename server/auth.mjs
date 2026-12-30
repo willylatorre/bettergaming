@@ -10,6 +10,7 @@ import { createKnowledgeServer } from './knowledge.mjs';
 import {googleProviderOptions,identityForSession,adminUsername,migratePlayerIdentity} from './identity.mjs';
 import {ensureOwnerEntitlement} from './entitlements.mjs';
 import {looksLikeApiKey,verifyApiKey} from './api-keys.mjs';
+import {enforceRate} from './rate-limits.mjs';
 const origin=process.env.APP_ORIGIN||'http://localhost:3000';
 const google=googleProviderOptions();
 export const googleEnabled=!!google;
@@ -33,21 +34,26 @@ export async function initAuth(){
 }
 export async function getPlayer(req){const session=await auth.api.getSession({headers:fromNodeHeaders(req.headers)});const id=identityForSession(session);if(!id)return null;return (await query('SELECT * FROM players WHERE auth_user_id=$1',[id])).rows[0]||null;}
 export const authNodeHandler=toNodeHandler(auth);
-async function handleKnowledgeMcp(request){
+async function handleKnowledgeMcp(request,playerId){
  if(request.method!=='POST')return new Response(null,{status:405});
+ try{await enforceRate('mcpAccount',playerId);}catch(error){
+  if(error.status===429)return new Response(JSON.stringify({error:error.message,code:error.code}),{status:429,headers:{'Content-Type':'application/json','Retry-After':String(error.retryAfter)}});
+  throw error;
+ }
  const server=createKnowledgeServer(null),transport=new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
  await server.connect(transport);try{return await transport.handleRequest(request);}finally{await server.close();}
 }
 const oauthMcpNodeHandler=toNodeHandler(requireMcpAuth(auth,async(request,claims)=>{
  const player=claims.sub&&(await query('SELECT id FROM players WHERE auth_user_id=$1',[claims.sub])).rows[0];
  if(!player)return new Response('Forbidden',{status:403});
- return handleKnowledgeMcp(request);
+ return handleKnowledgeMcp(request,player.id);
 },{resource:origin+'/mcp',requiredScopes:['knowledge:read']}));
 async function apiKeyMcpHandler(request){
  try{
   const match=/^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization')||''),key=match?.[1];
-  if(!key||!looksLikeApiKey(key)||!await verifyApiKey(key))return new Response(JSON.stringify({error:'Invalid API key'}),{status:401,headers:{'Content-Type':'application/json','WWW-Authenticate':'Bearer realm="bettergaming"'}});
-  return handleKnowledgeMcp(request);
+  const player=key&&looksLikeApiKey(key)?await verifyApiKey(key):null;
+  if(!player)return new Response(JSON.stringify({error:'Invalid API key'}),{status:401,headers:{'Content-Type':'application/json','WWW-Authenticate':'Bearer realm="bettergaming"'}});
+  return handleKnowledgeMcp(request,player.player_id);
  }catch(error){console.error('API key MCP request failed:',error.message);return new Response(JSON.stringify({error:'Request failed'}),{status:500,headers:{'Content-Type':'application/json'}});}
 }
 const apiKeyMcpNodeHandler=toNodeHandler(apiKeyMcpHandler);
