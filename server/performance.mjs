@@ -5,7 +5,7 @@ import {performance} from 'node:perf_hooks';
 const context=new AsyncLocalStorage();
 const round=n=>Math.round(n*100)/100;
 const sampleRate=()=>Math.min(1,Math.max(0,Number(process.env.PERF_SAMPLE_RATE)||0));
-const stages=new Set(['authenticated','admission','history','context','provider_start','provider_first_event','provider_first_token','draft_first_token','provider_complete','persisted','secondary_complete']);
+const stages=new Set(['authenticated','admission','history','context','provider_start','provider_first_event','provider_first_token','draft_first_token','provider_complete','persisted']);
 
 function routeKind(req){
  const path=(req.url||'').split('?')[0];
@@ -50,7 +50,7 @@ export function recordUsage(usage){
  for(const key of ['inputTokens','outputTokens','totalTokens','modelCalls'])if(Number.isFinite(usage[key]))trace.usage[key]=usage[key];
 }
 export function recordQueueDelay(job){
- if(Math.random()>=sampleRate()||!['memory','gap','proposal','ingestion'].includes(job.kind))return;
+ if(Math.random()>=sampleRate()||!['memory','gap','proposal','ingestion','chat_outbox'].includes(job.kind))return;
  const delay=Date.now()-new Date(job.created_at).getTime();
  if(Number.isFinite(delay))console.info('BG_PERF '+JSON.stringify({version:1,type:'queue',kind:job.kind,queueDelayMs:Math.max(0,delay)}));
 }

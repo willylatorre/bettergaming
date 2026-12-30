@@ -1,4 +1,3 @@
-import {answerContext} from './ui.mjs';
 import {transcriptFetchOrigin} from './youtube.mjs';
 import { createServer } from 'node:http';
 import {traceRequest,markPerf} from './performance.mjs';
@@ -12,6 +11,7 @@ import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeE
 import { config,chat,listModels } from './model.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
+import {persistChatCompletion,dispatchChatOutbox,getSourceStatus} from './chat-outbox.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
 import {extractTextFromFile} from './extract.mjs';
 import {lookupGames} from './game-lookup.mjs';
@@ -30,7 +30,7 @@ if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
 await init();
 await initAuth();
-const interval=setInterval(()=>void workerTick(),1500);interval.unref();
+const interval=setInterval(()=>{void workerTick('memory');void workerTick('knowledge');void dispatchChatOutbox();},1500);interval.unref();
 const rateCleanup=setInterval(()=>void cleanRateLimits().catch(()=>console.warn('Rate limit cleanup failed')),15*60*1000);rateCleanup.unref();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function body(req){const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>1500000)throw Object.assign(Error('Request too large'),{status:413});chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{throw Object.assign(Error('Invalid JSON'),{status:400});}}
@@ -174,9 +174,11 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(itemId&&method==='DELETE')return json(res,200,await deleteManualMemoryItem(p.id,game,itemId));
   return json(res,405,{error:'Method not allowed'});
  }
- const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents|sources|hubs)$/);
- if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGame(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});await ensurePlayerGame(p.id,game);
-  if(action==='state'&&method==='GET')return json(res,200,{gameId:game,...(await memory(p.id,game)),items:await listMemoryItems(p.id,game),messages:(await query('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game])).rows.reverse(),savedSources:(await query('SELECT url FROM knowledge_sources WHERE game_id=$1',[game])).rows.map(r=>r.url),pendingSources:(await query("SELECT payload->>'url' AS url FROM jobs WHERE game_id=$1 AND player_id=$2 AND kind='source' AND status='review'",[game,p.id])).rows.map(r=>r.url)});
+ const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|memory|documents|sources|source-status|hubs)$/);
+ if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGame(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});
+  if(action==='source-status'&&method==='GET')return json(res,200,await getSourceStatus(p.id,game));
+  await ensurePlayerGame(p.id,game);
+  if(action==='state'&&method==='GET')return json(res,200,{gameId:game,...(await memory(p.id,game)),items:await listMemoryItems(p.id,game),messages:(await query('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 100',[p.id,game])).rows.reverse(),...(await getSourceStatus(p.id,game))});
   if(action==='sources'&&method==='GET')return json(res,200,(await query('SELECT id,url,title,kind,thumbnail,created_at FROM knowledge_sources WHERE game_id=$1 ORDER BY created_at DESC',[game])).rows);
   if(action==='sources'&&method==='POST'){
    const input=z.union([z.object({id:z.uuid()}),linkSchema]).parse(await body(req));
@@ -196,7 +198,8 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));return json(res,200,{ok:true,...(await saveLegacyMemory(p.id,game,i))});}
   if(action==='chat'&&method==='POST'){
    const i=z.object({message:z.string().trim().min(1).max(12000),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
-   let lease;
+   let lease,lockHeld=true;
+   const releaseLocal=()=>{if(lockHeld){activeChats.delete(lock);lockHeld=false;}};
    try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceRate('chatDaily',p.id);await enforceRate('chatGlobalDaily','global');await reserveChat(p,game,i.requestId);markPerf('admission');const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const history=await contextualChatHistory(p.id,game);markPerf('history');
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
    res.once('close',onClose);if(res.destroyed)abort.abort();
@@ -205,23 +208,13 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
     const stream=createChatStream(emit=>(providerWork=(async()=>{
      const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY created_at LIMIT 10',[game])).rows,history,mem:await storedMemoryContext(p.id,game),emit,signal:abort.signal});
      markPerf('provider_complete');if(abort.signal.aborted)throw Error('Client disconnected.');
-     const messageId=(await query("INSERT INTO messages(player_id,game_id,role,content,ui,live_sources) VALUES($1,$2,'assistant',$3,$4,$5) RETURNING id",[p.id,game,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[])])).rows[0].id;markPerf('persisted');
-     for(const [kind,payload] of [['memory',{question:i.message,answer:answerContext(answer.content,answer.ui),sourceMessageId}],['gap',{question:i.message,answer:answerContext(answer.content,answer.ui),evidence:answer.evidence,liveSources:answer.liveSources?.map(({url,title})=>({url,title}))}]]){
-      try{await enqueue(p.id,game,kind,payload);}catch(error){console.warn('Background '+kind+' job not queued:',error.status===429?'queue limit':'queue error');}
-     }
-     // Provider sources only; never submit player messages or model-written URLs to shared reviews.
-     let ingestionQueued=false;
-     for(const source of (answer.liveSources||[]).filter(s=>s.origin!=='saved'))try{
-      const saved=await submitLink(p.id,game,source,'source',{automatic:true});
-      if(saved.status==='review'||saved.status==='saved')source.origin=saved.status==='review'?'pending':'saved';
-      if(saved.created&&!ingestionQueued){const excerpt=answer.liveEvidence?.find(e=>e.url===source.url);if(excerpt&&source.kind==='web'){await enqueue(p.id,game,'ingestion',{path:'auto',source:source.url,text:excerpt.text,automatic:true});ingestionQueued=true;}}
-     }catch(error){console.error('Source contribution failed:',error.message);}
-     await query("UPDATE messages SET live_sources=$1 WHERE id=$2 AND player_id=$3",[JSON.stringify(answer.liveSources||[]),messageId,p.id]);
-     markPerf('secondary_complete');return answer;
+     // Commit the answer, outbox and lease release before AI SDK emits finish.
+     await persistChatCompletion({playerId:p.id,gameId:game,userMessageId:sourceMessageId,answer,lease});
+     lease=undefined;releaseLocal();markPerf('persisted');return answer;
     })()));
     await pipeUIMessageStreamToResponse({response:res,stream,headers:{'X-Accel-Buffering':'no','Cache-Control':'no-cache'},keepAliveMs:15000});
    }finally{if(!res.writableFinished)abort.abort();if(providerWork)await providerWork.catch(()=>{});res.off('close',onClose);}
-   }finally{activeChats.delete(lock);await releaseChatLease(lease).catch(()=>console.warn('Chat lease cleanup failed'));}return;
+   }finally{releaseLocal();await releaseChatLease(lease).catch(()=>console.warn('Chat lease cleanup failed'));}return;
   }
  }
  if(path==='/api/studio/game-lookup'&&method==='GET'){
@@ -293,6 +286,10 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   }
   const youtubeJob=path.match(/^\/api\/admin\/youtube\/extract\/([a-f0-9-]{36})$/);
   if(youtubeJob&&method==='GET')return json(res,200,youtubeJobs.read(p.id,youtubeJob[1]));
+  if(path==='/api/admin/background'&&method==='GET')return json(res,200,{
+   outbox:(await query("SELECT status,count(*)::int AS count,EXTRACT(EPOCH FROM now()-min(created_at))::int AS oldest_seconds FROM chat_outbox GROUP BY status")).rows,
+   jobs:(await query("SELECT kind,status,count(*)::int AS count FROM jobs WHERE kind IN ('memory','gap','ingestion','proposal') AND status IN ('queued','running','failed') GROUP BY kind,status")).rows
+  });
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
   if(gap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,gap[1],p.id]);return json(res,200,{ok:true});}

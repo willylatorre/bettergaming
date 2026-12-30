@@ -27,9 +27,9 @@ export async function createGame(player,input){
 async function insertReview(sql,player,game,kind,payload,result){
  const id=randomUUID();await sql("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,$4,'review',$5,$6)",[id,player,game,kind,JSON.stringify(payload),JSON.stringify(result)]);return id;
 }
-export async function submitLink(player,game,input,kind='source',{automatic=false}={}){
+export async function submitLink(player,game,input,kind='source',{automatic=false,sql:existingSql}={}){
  const source=normalizeSource(input,kind==='hub'?'web':input.kind||'web');if(!source)throw failure('Invalid source URL',400);
- return transaction(async sql=>{
+ const save=async sql=>{
   const g=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[game])).rows[0];if(!visibleTo(g,player))throw failure('Game not found',404);
   const table=kind==='hub'?'knowledge_hubs':'knowledge_sources';
   if((await sql('SELECT 1 FROM '+table+' WHERE game_id=$1 AND url=$2',[game,source.url])).rowCount)return {status:'saved',url:source.url};
@@ -41,7 +41,8 @@ export async function submitLink(player,game,input,kind='source',{automatic=fals
    return {id,status:'review',url:source.url,created:true};
   }
   await mergeLink(sql,player,game,kind,source);return {status:'saved',url:source.url,created:true};
- });
+ };
+ return existingSql?save(existingSql):transaction(save);
 }
 async function mergeLink(sql,player,game,kind,s){
  if(kind==='hub'){await sql('DELETE FROM knowledge_hub_removals WHERE game_id=$1 AND url=$2',[game,s.url]);await sql('INSERT INTO knowledge_hubs(id,game_id,url,title,added_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(game_id,url) DO NOTHING',[randomUUID(),game,s.url,s.title,player]);}

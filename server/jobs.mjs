@@ -63,10 +63,10 @@ async function run(job){
  if(game.scope==='community')try{result.evaluation=await evaluateProposal(c,{source:sourceUrl,sourceText,before:result.before,markdown:result.markdown,summary:result.summary});}catch(error){result.evaluation={recommendation:'unavailable',reason:'Automated review unavailable; check evidence manually.'};}
  return result;
 }
-let running=false;
-export async function workerTick(){if(running)return;running=true;let job;try{
- await query("UPDATE jobs SET status='failed',error='Processing interrupted; retry if needed.',updated_at=now() WHERE status='running' AND updated_at<now()-interval '30 minutes'");
- job=(await query("UPDATE jobs SET status='running',attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")).rows[0];if(!job)return;recordQueueDelay(job);
+const running=new Set();
+export async function workerTick(lane='knowledge'){if(running.has(lane))return;running.add(lane);let job;try{
+ if(lane==='knowledge')await query("UPDATE jobs SET status='failed',error='Processing interrupted; retry if needed.',updated_at=now() WHERE status='running' AND updated_at<now()-interval '30 minutes'");
+ job=(await query("UPDATE jobs SET status='running',attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND (CASE WHEN $1='memory' THEN kind='memory' ELSE kind IN ('gap','ingestion','proposal') END) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *",[lane])).rows[0];if(!job)return;recordQueueDelay(job);
  if(job.attempts>jobLimits(job.kind).attempts)throw Error('Maximum processing attempts reached.');
  const result=await run(job);
  if(job.kind==='ingestion'){
@@ -82,5 +82,5 @@ export async function workerTick(){if(running)return;running=true;let job;try{
    await sql('UPDATE jobs SET status=$1,result=$2,updated_at=now() WHERE id=$3',[game.scope==='local'?'done':'review',JSON.stringify(result),job.id]);
   });
  }else await query("UPDATE jobs SET status='done',result=$1,updated_at=now() WHERE id=$2 AND status='running' AND attempts=$3",[JSON.stringify(result),job.id,job.attempts]);
- }catch(error){if(job)await query("UPDATE jobs SET status='failed',error=$1,updated_at=now() WHERE id=$2 AND status='running' AND attempts=$3",[String(error.message).slice(0,500),job.id,job.attempts]);else console.error('Worker error:',error.message);}finally{running=false;}}
+ }catch(error){if(job)await query("UPDATE jobs SET status='failed',error=$1,updated_at=now() WHERE id=$2 AND status='running' AND attempts=$3",[String(error.message).slice(0,500),job.id,job.attempts]);else console.error('Worker error:',error.message);}finally{running.delete(lane);}}
 export const approveJob=(id,player)=>reviewContribution(id,player,'approve');

@@ -267,3 +267,19 @@ CREATE TABLE IF NOT EXISTS active_chat_leases (
  expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS active_chat_leases_expiry_idx ON active_chat_leases(expires_at);
+
+-- Chat completion is committed together with its durable, DB-only follow-up.
+CREATE TABLE IF NOT EXISTS chat_outbox (
+ message_id bigint PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ user_message_id bigint NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+ player_id uuid NOT NULL REFERENCES players(id),
+ game_id text NOT NULL REFERENCES games(id),
+ evidence jsonb NOT NULL DEFAULT '[]'::jsonb,
+ live_evidence jsonb NOT NULL DEFAULT '[]'::jsonb,
+ attempts integer NOT NULL DEFAULT 0,
+ status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','failed')),
+ next_attempt_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_outbox_ready_idx ON chat_outbox(next_attempt_at,message_id) WHERE status='queued';
+CREATE INDEX IF NOT EXISTS chat_outbox_player_game_idx ON chat_outbox(player_id,game_id) WHERE status='queued';
