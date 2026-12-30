@@ -1,24 +1,34 @@
 import { createUIMessageStream } from 'ai';
 import { normalizeUi } from './ui.mjs';
 
-// AI SDK transports draft text, tool activity and validated final UI as distinct
-// message parts. Only the final answer is persisted by the caller.
+// Each attempt has a distinct AI SDK text part; the most recent part wins.
 export function createChatStream(run){
  return createUIMessageStream({
   async execute({writer}){
    writer.write({type:'start'});
-   let draft='';
+   let draft='',partId=null,sequence=0;
+   const closePart=()=>{if(partId!==null){writer.write({type:'text-end',id:partId});partId=null;}};
+   const startPart=()=>{closePart();draft='';partId='answer-'+(++sequence);writer.write({type:'text-start',id:partId});};
+   const append=text=>{
+    if(!text)return;
+    if(partId===null)startPart();
+    draft+=text;
+    writer.write({type:'text-delta',id:partId,delta:text});
+   };
    const emit=event=>{
-    if(event.type==='reset'){draft='';writer.write({type:'data-draft',id:'draft',data:{text:draft}});}
-    if(event.type==='delta'){draft+=event.text;writer.write({type:'data-draft',id:'draft',data:{text:draft}});}
+    if(event.type==='reset')startPart();
+    if(event.type==='delta')append(event.text);
     if(event.type==='tool')writer.write({type:'data-status',data:{tool:event.name},transient:true});
    };
-   const answer=await run(emit);
+   let answer;
+   try{answer=await run(emit);}catch(error){
+    // Never make an abandoned tool turn look like a completed answer.
+    startPart();closePart();throw error;
+   }
    const ui=normalizeUi(answer.ui);
-   writer.write({type:'data-draft',id:'draft',data:{text:''}});
-   writer.write({type:'text-start',id:'answer'});
-   writer.write({type:'text-delta',id:'answer',delta:answer.content});
-   writer.write({type:'text-end',id:'answer'});
+   // Reuse a matching streamed prefix; otherwise replace the part.
+   if(partId===null||!answer.content.startsWith(draft))startPart();
+   append(answer.content.slice(draft.length));closePart();
    writer.write({type:'data-ui',id:'ui',data:ui});
    if(answer.liveSources?.length)writer.write({type:'data-sources',id:'sources',data:answer.liveSources});
    if(answer.usage)writer.write({type:'data-usage',id:'usage',data:answer.usage});
@@ -27,4 +37,21 @@ export function createChatStream(run){
   },
   onError:error=>typeof error?.message==='string'&&error.message.startsWith('OpenRouter request')?error.message:'Unable to complete the answer. Please try again.'
  });
+}
+
+// Withhold only a suffix that could be the beginning of a UI fence. Once the
+// fence starts, stop emitting prose; the complete result is validated separately.
+export function createProseEmitter(emit){
+ const fence='```bettergaming-ui';
+ let pending='',stopped=false;
+ return delta=>{
+  if(stopped)return;
+  const text=pending+delta,index=text.indexOf(fence);
+  if(index!==-1){stopped=true;pending='';if(index)emit(text.slice(0,index));return;}
+  let held=Math.min(fence.length-1,text.length);
+  while(held&&!fence.startsWith(text.slice(-held)))held--;
+  const safe=text.slice(0,text.length-held);
+  pending=held?text.slice(-held):'';
+  if(safe)emit(safe);
+ };
 }
