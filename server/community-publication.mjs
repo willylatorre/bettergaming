@@ -1,3 +1,4 @@
+import {reportBackgroundFailure} from './background-safety.mjs';
 import {communityGitEnabled,communityGitRepo,communityGitBranch,contentHash,gitDocument,gitGameManifest,gitLinkManifest,gitGameId,gitDocumentPath,syncCommunityGit,gitContains} from './community-git.mjs';
 import {db,query} from './store.mjs';
 const fail=(message,status=409)=>Object.assign(Error(message),{status});
@@ -80,5 +81,5 @@ export async function publicationTick(){
     await sql("UPDATE community_publications SET status='synced',markdown=NULL,error=NULL WHERE id=$1",[row.id]);await sql('COMMIT');
    }catch(error){await sql('ROLLBACK');throw error;}
   }catch(error){const status=error.conflict?'conflict':row.attempts>=5?'error':'retry';await sql('UPDATE community_publications SET status=$2,error=$3,attempts=attempts+1,next_attempt_at=now()+($4::int*interval \'1 second\') WHERE id=$1',[row.id,status,error.conflict?error.message:error.httpStatus?'GitHub API failed ('+error.httpStatus+').':'Knowledge publication failed; retry later.',Math.min(900,15*2**row.attempts)]);}
- }catch{console.warn('Community publication worker failed');}finally{if(client){let broken=false;if(locked)try{await client.query('SELECT pg_advisory_unlock(738264122)');}catch{broken=true;}client.release(broken);}busy=false;}
+ }catch{reportBackgroundFailure('community publication worker');}finally{if(client){let broken=false;if(locked)try{await client.query('SELECT pg_advisory_unlock(738264122)');}catch{broken=true;}client.release(broken);}busy=false;}
 }

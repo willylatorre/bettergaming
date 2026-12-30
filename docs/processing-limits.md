@@ -20,11 +20,19 @@ exhausted. Chat background memory and gap extraction are best effort: a queue
 limit does not turn a successful model reply into a failed request. Automatic
 source proposals remain available even when ingestion is skipped.
 
-Workers mark jobs left running longer than 30 minutes failed. They are not
-automatically retried (avoiding uncontrolled repeat charges). Ingestion
-completion checks its claim attempt and status before merging, preventing
-a stale worker from overwriting later attempts. A human can retry failed
-ingestion up to the attempt cap.
+Workers use a 30-minute claim deadline based on database time. Each lane
+marks expired model jobs failed when the database is available. They are not
+automatically retried (avoiding repeat charges). Every result (including
+memory extraction, gap counts, proposal assessment and ingestion) checks
+its claim attempt, status and deadline, and commits its side effects in the
+same transaction as job completion. A human can retry failed ingestion up
+to the attempt cap.
+
+PostgreSQL pool acquisition times out after 10 seconds. Idle or checked-out
+connection errors and background timer rejections are handled with redacted,
+rate-limited logs; a failed failure-status write does not hold the local
+worker lane. After reconnect, normal polling resumes and interrupted jobs
+expire rather than being automatically run again.
 
 These controls bound the number of jobs, not total provider spend. Direct
 chat, search, transcription, review-only proposals, storage retention, and

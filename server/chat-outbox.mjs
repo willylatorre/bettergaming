@@ -3,6 +3,7 @@ import {query,enqueueWithin} from './store.mjs';
 import {transaction,submitLink,visibleTo} from './community.mjs';
 import {recordQueueDelay} from './performance.mjs';
 import {answerContext} from './ui.mjs';
+import {reportBackgroundFailure} from './background-safety.mjs';
 
 // One atomic statement: there can be no completed chat without a durable
 // follow-up event, or a follow-up for an uncommitted answer.
@@ -82,7 +83,7 @@ export async function dispatchChatOutbox(){
    if(outcome.failed||outcome.retry)console.warn('Chat outbox '+(outcome.failed?'failed after five attempts':'retry scheduled'));
    if(outcome.skipped?.length)console.warn('Chat outbox skipped:',outcome.skipped.join(','));
   }
- }catch{console.warn('Chat outbox unavailable; will retry');}finally{dispatching=false;}
+ }catch{reportBackgroundFailure('chat outbox unavailable; will retry');}finally{dispatching=false;}
 }
 
 // Only expose links in the player's own conversation or their own proposals.
