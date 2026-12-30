@@ -47,6 +47,6 @@ test('responsive drawer uses an accessible dialog trigger and knowledge categori
   assert.match(drawer,/Browse knowledge/);assert.match(drawer,/<button/);assert.match(drawer,/aria-haspopup="dialog"/);
   globalThis.location={hash:''};
   const html=renderToStaticMarkup(React.createElement(KnowledgeReader,{detail:{game:{id:'ff',title:'Game'},documents:[{path:'bosses/strategies.md',revision:1},{path:'characters/rain.md',revision:1}]}}));
-  assert.match(html,/Knowledge documents/);assert.match(html,/aria-expanded="true"/);assert.match(html,/Strategies/);assert.match(html,/Rain/);
+  assert.match(html,/Knowledge documents/);assert.match(html,/aria-expanded="false"/);assert.match(html,/Bosses/i);assert.match(html,/Characters/i);assert.doesNotMatch(html,/aria-expanded="true"/);
  }finally{if(previous===undefined)delete globalThis.location;else globalThis.location=previous;await vite.close()}
 });

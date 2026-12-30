@@ -40,7 +40,7 @@ function LinkRows({items,empty}){return items?.length?<div className="rows">{ite
 export function KnowledgeReader({detail,onContribute,renderDocumentFooter,showExport=true,emptyTitle='No published documents yet',emptyText='Check the community resources while more knowledge is added.',pendingPaths=new Set(),loadDocument,publicContributions=false,me=null,notify,refreshKey=0,onChanged}){
  const docs=detail.documents||[],groups=documentGroups(docs);
  const [selected,setSelected]=useState(()=>initialDocument(docs,location.hash)),[section,setSection]=useState('document'),[doc,setDoc]=useState(null),[docLoading,setDocLoading]=useState(false),[docError,setDocError]=useState('');
- const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(()=>new Set()),[composer,setComposer]=useState(''),[drawer,setDrawer]=useState(false);
+ const [query,setQuery]=useState(''),[expanded,setExpanded]=useState(()=>new Set()),[searchCollapsed,setSearchCollapsed]=useState(()=>new Set()),[composer,setComposer]=useState(''),[drawer,setDrawer]=useState(false);
  const compact=useSmallViewport('(max-width: 1100px)');
  const selectedMeta=docs.find(d=>d.path===selected);
  useEffect(()=>setComposer(''),[selected]);
@@ -56,9 +56,9 @@ export function KnowledgeReader({detail,onContribute,renderDocumentFooter,showEx
   Promise.resolve(request).then(row=>{if(live)setDoc(row)}).catch(e=>{if(live)setDocError(e.message)}).finally(()=>{if(live)setDocLoading(false)});
   return()=>{live=false};
  },[detail.game.id,selected,section,selectedMeta?.revision]);
- function toggleGroup(key){setCollapsed(old=>{const next=new Set(old);if(next.has(key))next.delete(key);else next.add(key);return next})}
- function changeQuery(value){setQuery(value);if(value.trim()&&!normalizedQuery)setCollapsed(new Set())}
- function expandCategory(path){const key=path.includes('/')?path.split('/')[0]:'';setCollapsed(old=>{if(!old.has(key))return old;const next=new Set(old);next.delete(key);return next})}
+ function toggleGroup(key,open){const update=normalizedQuery?setSearchCollapsed:setExpanded,include=normalizedQuery?!open:open;update(old=>{const next=new Set(old);if(include)next.add(key);else next.delete(key);return next})}
+ function changeQuery(value){setQuery(value);if(value.trim()!==normalizedQuery)setSearchCollapsed(new Set())}
+ function expandCategory(path){const key=path.includes('/')?path.split('/')[0]:'';setExpanded(old=>new Set([...old,key]))}
  function openDoc(path){setSelected(path);setSection('document');setDrawer(false);expandCategory(path);history.replaceState({},'',location.pathname+location.search+'#doc='+encodeURIComponent(path))}
  function openSection(name){setSection(name);setDrawer(false);history.replaceState({},'',location.pathname+location.search)}
  function download(){if(!doc)return;const url=URL.createObjectURL(new Blob([doc.markdown,doc.license?'\n\n---\nOriginal guide text · '+doc.license+' (https://creativecommons.org/licenses/by-sa/4.0/) · BetterGaming contributors · https://bettergaming.dev/games/'+detail.game.id+'#doc='+encodeURIComponent(doc.path)+'\n':''],{type:'text/markdown;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=doc.path.split('/').at(-1);a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -67,8 +67,8 @@ export function KnowledgeReader({detail,onContribute,renderDocumentFooter,showEx
     <div className="knowledge-nav-heading"><BookOpen size={17}/><h2>Knowledge</h2><span>{normalizedQuery?visibleCount+' / '+docs.length:docs.length}</span></div>
     <label className="knowledge-search"><Search size={15} aria-hidden="true"/><input type="search" aria-label="Filter documents" placeholder="Filter documents…" value={query} onChange={e=>changeQuery(e.target.value)}/>{query&&<button type="button" onClick={()=>changeQuery('')} aria-label="Clear document filter"><X size={14}/></button>}</label>
     {visibleGroups.map(group=>{
-     const isCollapsed=collapsed.has(group.key);
-     return <Collapsible className={'knowledge-group'+(isCollapsed?' collapsed':'')} key={group.key} open={!isCollapsed} onOpenChange={()=>toggleGroup(group.key)}>
+     const isCollapsed=normalizedQuery?searchCollapsed.has(group.key):!expanded.has(group.key);
+     return <Collapsible className={'knowledge-group'+(isCollapsed?' collapsed':'')} key={group.key} open={!isCollapsed} onOpenChange={open=>toggleGroup(group.key,open)}>
       <CollapsibleTrigger className="knowledge-group-toggle"><ChevronRight size={13} aria-hidden="true"/><span>{group.label}</span><small>{group.documents.length}</small></CollapsibleTrigger>
       <CollapsiblePanel className="knowledge-group-docs">
        {group.documents.map(d=><button key={d.path} className={'knowledge-nav-item '+(section==='document'&&selected===d.path?'current':'')} aria-current={section==='document'&&selected===d.path?'page':undefined} onClick={()=>openDoc(d.path)} title={d.path}><FileText size={15}/><span>{documentLabel(d.path)}</span>{pendingPaths.has(d.path)&&<small className="knowledge-pending">Pending review</small>}</button>)}
