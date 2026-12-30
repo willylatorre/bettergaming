@@ -54,35 +54,50 @@ test('agent tool adapter scopes real MCP requests to the active game',async()=>{
   assert.deepEqual(events.slice(-2),[{type:'tool-start',name:'search_knowledge',id:'aborted-call'},{type:'tool-end',id:'aborted-call',ok:false}]);
  }finally{await client.close();await server.close();}
 });
-test('OpenRouter Agent SDK executes an MCP lookup and streams the final answer',async()=>{
+test('retrieval-first answers use one provider generation while misses, complex requests and unresolved evidence retain the agent',async()=>{
  const {OpenRouter,HTTPClient}=await import('@openrouter/sdk');
  const {McpServer}=await import('@modelcontextprotocol/sdk/server/mcp.js');
  const {z}=await import('zod');
- const server=new McpServer({name:'fixture',version:'1'});
- let searched=false;
- server.registerTool('search_knowledge',{inputSchema:{game:z.string(),query:z.string()}},async args=>{
-  assert.equal(args.game,'active-game');searched=true;return {content:[{type:'text',text:'A sourced fact'}]};
- });
- const requests=[];
- const call={type:'function_call',id:'fc_1',call_id:'call_1',name:'search_knowledge',arguments:'{"query":"boss"}',status:'completed'};
  const final='This final answer includes a sourced fact.';
- const message={type:'message',id:'msg_1',role:'assistant',status:'completed',content:[{type:'output_text',text:final,annotations:[]}]};
- const router=new OpenRouter({apiKey:'test-key',retryConfig:{strategy:'none'},httpClient:new HTTPClient({fetcher:async request=>{
-  const payload=await request.json();requests.push(payload);const first=requests.length===1;
-  const item=first?call:message;
-  const response={id:'resp_'+requests.length,object:'response',created_at:1,completed_at:2,status:'completed',error:null,incomplete_details:null,instructions:null,model:'vendor/test',output:[item],metadata:{},max_output_tokens:3500,parallel_tool_calls:true,temperature:null,top_p:null,frequency_penalty:null,presence_penalty:null,tool_choice:'auto',tools:[],usage:{input_tokens:10,input_tokens_details:{cached_tokens:0},output_tokens:5,output_tokens_details:{reasoning_tokens:0},total_tokens:15,cost:0.001}};
-  const events=[{type:'response.created',response:{...response,status:'in_progress',output:[]}},
-   {type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress'}},
-   ...(!first?[{type:'response.output_text.delta',item_id:'msg_1',output_index:0,content_index:0,delta:final,logprobs:[]}]:[]),
-   {type:'response.output_item.done',output_index:0,item},{type:'response.completed',response}];
-  return new Response(events.map((event,i)=>'data: '+JSON.stringify({...event,sequence_number:i})+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
- }})});
- const events=[];
- const answer=await model.chat({c:{key:'test',chat:'vendor/test'},game:'active-game',history:[{role:'user',content:'Help'}],mem:{},emit:e=>events.push(e),router,knowledgeServer:server});
- assert.equal(searched,true);assert.equal(requests.length,2);assert.equal(requests[0].tool_choice,'required');
- assert.equal(requests[1].tool_choice,'auto');assert.ok(requests[1].input.some(i=>i.type==='function_call_output'));
- assert.equal(answer.content,final);assert.equal(answer.usage.modelCalls,2);
- assert.ok(events.some(e=>e.type==='tool-start'&&e.name==='search_knowledge'&&e.id==='call_1'));
- assert.ok(events.some(e=>e.type==='tool-end'&&e.id==='call_1'&&e.ok));
- assert.ok(events.some(e=>e.type==='delta'));
+ const sourced={path:'systems/visions.md',heading:'Visions',section_index:1,revision:2,markdown:'Visions grant the party a set of learnable abilities. Training a Vision unlocks abilities that a character can use in combat.',section_sources:['https://example.org/visions'],document_sources:[]};
+ const partial={...sourced,heading:'Equipment',markdown:'Weapons are found in several places. Check equipment in the menu to see which items are available.'};
+ for(const {question,prefetch,rows,providerTool} of [
+  {question:'What does a Vision do?',prefetch:true,rows:[sourced],providerTool:false},
+  {question:'What does a Vision do?',prefetch:true,rows:[partial],providerTool:true},
+  {question:'What does a Vision do?',prefetch:true,rows:[sourced],providerTool:true},
+  {question:'At chapter 3, how should I prioritize my party?',prefetch:false,rows:[sourced],providerTool:true},
+  {question:'Which one should I level next?',prefetch:false,rows:[sourced],providerTool:true},
+  {question:'Find a video guide for the chapter 3 dungeon.',prefetch:false,rows:[sourced],providerTool:true}
+ ]){
+  const server=new McpServer({name:'fixture',version:'1'}),lookups=[];
+  server.registerTool('search_knowledge',{inputSchema:{game:z.string(),query:z.string()}},async args=>{
+   assert.equal(args.game,'active-game');lookups.push(args.query);
+   return {content:[{type:'text',text:JSON.stringify(args.query==='boss'?[sourced]:rows)}]};
+  });
+  const requests=[];
+  const call={type:'function_call',id:'fc_1',call_id:'call_1',name:'search_knowledge',arguments:'{"query":"boss"}',status:'completed'};
+  const message={type:'message',id:'msg_1',role:'assistant',status:'completed',content:[{type:'output_text',text:final,annotations:[]}]};
+  const router=new OpenRouter({apiKey:'test-key',retryConfig:{strategy:'none'},httpClient:new HTTPClient({fetcher:async request=>{
+   const payload=await request.json();requests.push(payload);const useTool=providerTool&&requests.length===1;
+   const item=useTool?call:message;
+   const response={id:'resp_'+requests.length,object:'response',created_at:1,completed_at:2,status:'completed',error:null,incomplete_details:null,instructions:null,model:'vendor/test',output:[item],metadata:{},max_output_tokens:3500,parallel_tool_calls:true,temperature:null,top_p:null,frequency_penalty:null,presence_penalty:null,tool_choice:'auto',tools:[],usage:{input_tokens:10,input_tokens_details:{cached_tokens:0},output_tokens:5,output_tokens_details:{reasoning_tokens:0},total_tokens:15,cost:0.001}};
+   const events=[{type:'response.created',response:{...response,status:'in_progress',output:[]}},
+    {type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress'}},
+    ...(!useTool?[{type:'response.output_text.delta',item_id:'msg_1',output_index:0,content_index:0,delta:final,logprobs:[]}]:[]),
+    {type:'response.output_item.done',output_index:0,item},{type:'response.completed',response}];
+   return new Response(events.map((event,i)=>'data: '+JSON.stringify({...event,sequence_number:i})+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  }})});
+  const events=[];
+  const answer=await model.chat({c:{key:'test',chat:'vendor/test'},game:'active-game',history:[{role:'user',content:question}],mem:{},emit:e=>events.push(e),router,knowledgeServer:server});
+  const confident=prefetch&&rows[0]===sourced;
+  assert.equal(requests.length,providerTool?2:1,question);
+  assert.equal(requests[0].tool_choice,confident?'auto':'required');
+  assert.deepEqual(lookups,[...(prefetch?['Vision']:[]),...(providerTool?['boss']:[])]);
+  assert.equal(JSON.stringify(requests[0].input).includes('Server-prefetched MCP evidence'),confident);
+  if(confident)assert.ok(JSON.stringify(requests[0].input).includes(sourced.section_sources[0]));
+  if(providerTool){assert.equal(requests[1].tool_choice,'auto');assert.ok(requests[1].input.some(i=>i.type==='function_call_output'));assert.ok(events.some(e=>e.type==='tool-end'&&e.id==='call_1'&&e.ok));}
+  assert.equal(answer.content,final);assert.equal(answer.usage.modelCalls,requests.length);
+  assert.equal(answer.evidence[0]?.path,sourced.path);
+  assert.ok(events.some(e=>e.type==='delta'));
+ }
 });
