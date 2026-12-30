@@ -6,7 +6,7 @@
 - Web: in the browser console, run `sessionStorage.setItem('bettergaming:perf','1'); location.reload()`. The page retains up to 200 timing records, without message content. Export only these records with `copy(JSON.stringify(window.bettergamingPerf()))` in Chromium DevTools; save as browser.json. Disable using `sessionStorage.removeItem('bettergaming:perf'); location.reload()`.
 - Run `node scripts/performance-report.mjs server.log browser.json`. It groups numeric metrics by endpoint and cold/warm navigation, reports sample count, p50 and p95, excludes failed/interrupted requests, and correlates server/browser chat traces with the random trace ID in the response header.
 
-The server measures request wall time, first provider event and text delta, admission/history/context, provider finish and atomic answer/outbox persistence, model turns/usage, tool calls, bytes written to the response body (SSE framing included, HTTP/TLS framing excluded), and queue wait from job or outbox creation. Query counters cover calls using the shared store query function, not all driver transaction or auth internals. Client metrics measure time to response headers, submitted feedback and visible assistant text (double-animation-frame approximation), completion of the streaming status, React commit count and long tasks where supported. Navigation measures initial selected chat readiness and subsequent in-app game navigation, distinguishing cached state from cold state. These are estimates, not a browser paint profiler or an exhaustive DB trace. Live search uses direct Brave requests, not nested model calls; usage reports actual SDK counters where available. Outbox scheduling runs outside chat and emits a separately sampled queue-delay record.
+The server measures request wall time, first provider event and text delta, admission/history/context, provider finish and atomic answer/outbox persistence, model turns/usage, tool calls, bytes written to the response body (SSE framing included, HTTP/TLS framing excluded), and queue wait from job or outbox creation. Query counters cover the shared store query function, shared transactions and hosted chat admission (including BEGIN/COMMIT). Older traces did not count those transaction statements; compare like-for-like versions. Other driver transaction and auth internals remain outside these counters. Client metrics measure time to response headers, submitted feedback and visible assistant text (double-animation-frame approximation), completion of the streaming status, React commit count and long tasks where supported. Navigation measures initial selected chat readiness and subsequent in-app game navigation, distinguishing cached state from cold state. These are estimates, not a browser paint profiler or an exhaustive DB trace. Live search uses direct Brave requests, not nested model calls; usage reports actual SDK counters where available. Outbox scheduling runs outside chat and emits a separately sampled queue-delay record.
 
 No request path containing a game ID, player ID, prompt, source text, SQL, credentials or raw error body is included in telemetry. Server timing is sampled and browser timing is opt-in; no client data is uploaded.
 
@@ -33,3 +33,21 @@ Record qualitative correctness/grounding, spoilers, citations and structured UI 
 | Stream body size | linear with answer size after #37 |
 
 Actual live baseline must be captured in a configured staging deployment using the above procedure before claiming a performance improvement. Local tests and builds do not exercise deployed inference or production query latency.
+
+
+## Database hot paths (#39)
+
+Structural statement counts, excluding authentication, general HTTP rate limiting and provider/MCP execution (not latency measurements):
+
+| Existing library game | Before | After |
+| --- | ---: | ---: |
+| Game visibility + membership | 2 | 1 |
+| Context reads after user-message commit | 4 | 1 |
+| Chat lease statements inside transaction (excluding BEGIN/COMMIT) | 4 | 2 |
+| Daily rate buckets | 2 | 1 |
+| Hosted allowance transaction statements (existing entitlement, excluding BEGIN/COMMIT) | 5 | 2 |
+| State assembly after visibility (excluding membership lookup) | 6 sequential | 4 concurrent |
+
+The self-hosted pre-provider path saves seven statements at the above boundaries; hosted chat saves three more for an existing entitlement. A new library membership or entitlement still requires its creation. The lease retains a separate advisory lock statement to acquire a fresh READ COMMITTED snapshot after waiting. Expired leases are ignored during admission and cleaned periodically instead of deleting on each chat. Personal/global daily accounting and duplicate hosted request IDs preserve their previous ordering and rejection behavior. Active memory, reset-filtered history (latest 20) and approved hubs (latest 10) are read in one snapshot. State reads keep their original response shape; they run concurrently after authorization and membership.
+
+No local browser/provider benchmark or database integration test is required. Use the deployment's opt-in metrics for actual latency and pool contention; this is an analytical statement-count reduction, not a claimed throughput gain.

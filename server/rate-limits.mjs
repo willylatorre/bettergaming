@@ -59,19 +59,47 @@ export async function enforceRate(bucket,identity,{sql=query,env=process.env}={}
  if(!rows.length)throw rejected('Too many requests. Please try again later.',seconds);
  return rows[0].hits;
 }
+// Personal then global admission in one statement. If the personal bucket
+// rejects, global is untouched; if global rejects, personal remains charged.
+export async function enforceChatDailyRates(playerId,{sql=query,env=process.env}={}){
+ const personal=policy('chatDaily',env),global=policy('chatGlobalDaily',env);
+ const {rows:[result]}=await sql(`WITH personal AS (
+  INSERT INTO http_rate_windows(bucket,subject,window_start,hits)
+  VALUES('chatDaily',$1,to_timestamp(floor(extract(epoch FROM statement_timestamp())/$3::int)*$3::int),1)
+  ON CONFLICT(bucket,subject,window_start) DO UPDATE SET hits=http_rate_windows.hits+1
+   WHERE http_rate_windows.hits<$4 RETURNING hits
+ ), overall AS (
+  INSERT INTO http_rate_windows(bucket,subject,window_start,hits)
+  SELECT 'chatGlobalDaily',$2,to_timestamp(floor(extract(epoch FROM statement_timestamp())/$5::int)*$5::int),1 FROM personal WHERE true
+  ON CONFLICT(bucket,subject,window_start) DO UPDATE SET hits=http_rate_windows.hits+1
+   WHERE http_rate_windows.hits<$6 RETURNING hits
+ ) SELECT EXISTS(SELECT 1 FROM personal) AS personal,EXISTS(SELECT 1 FROM overall) AS overall`,[rateKey(playerId,env.APP_SECRET),rateKey('global',env.APP_SECRET),personal.seconds,personal.limit,global.seconds,global.limit]);
+ if(!result.personal)throw rejected('Too many requests. Please try again later.',personal.seconds);
+ if(!result.overall)throw rejected('Too many requests. Please try again later.',global.seconds);
+}
 export async function cleanRateLimits(sql=query){
- await sql("DELETE FROM http_rate_windows WHERE (bucket IN ('chatDaily','chatGlobalDaily') AND window_start<now()-interval '2 days') OR (bucket NOT IN ('chatDaily','chatGlobalDaily') AND window_start<now()-interval '2 hours')");
+ await Promise.all([
+  sql("DELETE FROM http_rate_windows WHERE (bucket IN ('chatDaily','chatGlobalDaily') AND window_start<now()-interval '2 days') OR (bucket NOT IN ('chatDaily','chatGlobalDaily') AND window_start<now()-interval '2 hours')"),
+  sql("DELETE FROM active_chat_leases WHERE expires_at<=now()")
+ ]);
 }
 export async function reserveChatLease(playerId,run=transaction,env=process.env){
  const playerLimit=bounded('CHAT_MAX_ACTIVE_PER_PLAYER',1,20,env),globalLimit=bounded('CHAT_MAX_ACTIVE_GLOBAL',8,500,env);
  return run(async sql=>{
+  // Keep the lock as a separate statement: after waiting, READ COMMITTED
+  // must take a fresh snapshot before counting and conditionally inserting.
   await sql('SELECT pg_advisory_xact_lock(1650947134)');
-  await sql('DELETE FROM active_chat_leases WHERE expires_at<=now()');
-  const counts=(await sql('SELECT count(*) FILTER(WHERE player_id=$1)::int AS player,count(*)::int AS global FROM active_chat_leases',[playerId])).rows[0];
-  if(counts.player>=playerLimit)throw rejected('Another reply is still in progress. Please wait.',10,'chat_concurrency');
-  if(counts.global>=globalLimit)throw rejected('The chat service is busy. Please try again shortly.',10,'chat_capacity');
   const id=randomUUID();
-  await sql("INSERT INTO active_chat_leases(id,player_id,expires_at) VALUES($1,$2,now()+interval '5 minutes')",[id,playerId]);
+  const {rows:[result]}=await sql(`WITH counts AS (
+   SELECT count(*) FILTER(WHERE player_id=$1)::int AS player,count(*)::int AS global
+   FROM active_chat_leases WHERE expires_at>statement_timestamp()
+  ), reserved AS (
+   INSERT INTO active_chat_leases(id,player_id,expires_at)
+   SELECT $2,$1,statement_timestamp()+interval '5 minutes' FROM counts WHERE player<$3 AND global<$4 RETURNING id
+  ) SELECT counts.*,(SELECT id FROM reserved) AS id FROM counts`,[playerId,id,playerLimit,globalLimit]);
+  if(result.player>=playerLimit)throw rejected('Another reply is still in progress. Please wait.',10,'chat_concurrency');
+  if(result.global>=globalLimit)throw rejected('The chat service is busy. Please try again shortly.',10,'chat_capacity');
+  if(result.id!==id)throw Error('Chat lease reservation failed');
   return id;
  });
 }

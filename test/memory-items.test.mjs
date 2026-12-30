@@ -7,7 +7,7 @@ import {
   renderMemorySummary,
   buildMemoryContext,
   memoryWasReset,
-  contextualChatHistory,
+  loadChatContext,
 } from '../server/memory-items.mjs';
 
 const activeProgress = {
@@ -97,9 +97,18 @@ test('memory summaries and chat context include only active items with provenanc
   });
 });
 
-test('memory reset cutoff ignores old source IDs and chat context is player-game scoped',async()=>{
+test('memory reset cutoff and scoped context preserve UI-only answers without superseded memory',async()=>{
  assert.equal(memoryWasReset('9007199254740993','9007199254740992'),true);
  assert.equal(memoryWasReset('9007199254740993','9007199254740994'),false);
- let params,statement;const history=await contextualChatHistory('player','game',async(sql,args)=>{statement=sql;params=args;return {rows:[{role:'assistant',content:'new reply'},{role:'user',content:'new question'}]}});
- assert.deepEqual(params,['player','game']);assert.deepEqual(history.map(m=>m.role),['user','assistant']);
+ const ui={root:'card',elements:{card:{type:'FactCard',props:{title:'Quest'},children:[]}}};
+ let calls=0;
+ const context=await loadChatContext('player','game',async(_sql,args)=>{
+  calls++;assert.deepEqual(args,['player','game']);
+  return {rows:[{progress:'Chapter 2',history:[{role:'user',content:'New question'},{role:'assistant',content:'',ui}],items:[{kind:'goal',content:'Recruit Rain',status:'active',edited_by:'user'},{kind:'goal',content:'Old goal',status:'superseded'}],hubs:[{url:'https://example.com',title:'Guide'}]}]};
+ });
+ assert.equal(calls,1);assert.deepEqual(context.history.map(m=>m.role),['user','assistant']);
+ assert.equal(context.history[1].content,JSON.stringify(ui));
+ assert.deepEqual(context.mem.items,[{kind:'goal',content:'Recruit Rain',edited_by:'user'}]);
+ assert.equal(context.hubs[0].url,'https://example.com');
+ await assert.rejects(loadChatContext('player','other',async()=>({rows:[]})),e=>e.status===404);
 });
