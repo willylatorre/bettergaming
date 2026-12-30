@@ -19,6 +19,7 @@ import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} 
 import {extractYouTube} from './youtube.mjs';
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
+import {clientAddress,networkBucket,enforceRate,cleanRateLimits,reserveChatLease,releaseChatLease} from './rate-limits.mjs';
 import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,storedMemoryContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory} from './memory-items.mjs';
 import {createGame,getVisibleGame,visibleGames,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,voteProposal,reviewProposal} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
@@ -27,6 +28,7 @@ if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_
 await init();
 await initAuth();
 const interval=setInterval(()=>void workerTick(),1500);interval.unref();
+const rateCleanup=setInterval(()=>void cleanRateLimits().catch(()=>console.warn('Rate limit cleanup failed')),15*60*1000);rateCleanup.unref();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function body(req){const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>1500000)throw Object.assign(Error('Request too large'),{status:413});chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{throw Object.assign(Error('Invalid JSON'),{status:400});}}
 const safeModel=z.string().regex(/^[a-z0-9._-]+\/[a-zA-Z0-9._:-]+$/).max(120);
@@ -40,8 +42,12 @@ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=u
 async function staticFile(req,res,path){const root=resolve('dist');const abs=resolve(root,'.'+path);if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});let file=abs;try{if(!(await stat(file)).isFile())file=resolve(root,'index.html');}catch{file=resolve(root,'index.html');}try{const data=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':file.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache'});res.end(data);}catch{json(res,503,{error:'Run npm run build first.'});}}
 const server=createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://imgs.search.brave.com https://www.jp.square-enix.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
- const path=new URL(req.url,'http://localhost').pathname,method=req.method;
+ if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000');
+ res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
  try{
+ const path=new URL(req.url,'http://localhost').pathname,method=req.method;
+ const bucket=networkBucket(path,method);
+ if(bucket)await enforceRate(bucket,clientAddress(req));
  if(path==='/api/public/auth-config'&&method==='GET')return json(res,200,{googleEnabled});
  if(path==='/health'){return json(res,200,{ok:true});}
  if(path==='/mcp')return mcpNodeHandler(req,res);
@@ -82,6 +88,7 @@ const server=createServer(async(req,res)=>{
   return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null}));
  }
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});
+ await enforceRate(method==='GET'?'accountRead':'accountWrite',p.id);
  if(path==='/api/me'&&method==='GET'){const c=config(p),hosted=deploymentMode()==='hosted';return json(res,200,{email:p.email,username:p.username,admin:p.admin,googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing});}
  if(path==='/api/entitlements'&&method==='GET')return json(res,200,await entitlementStatus(p));
  if(path==='/api/api-keys'&&method==='GET')return json(res,200,await listApiKeys(p.id));
@@ -178,11 +185,13 @@ const server=createServer(async(req,res)=>{
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));return json(res,200,{ok:true,...(await saveLegacyMemory(p.id,game,i))});}
   if(action==='chat'&&method==='POST'){
    const i=z.object({message:z.string().trim().min(1).max(12000),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
-   try{await reserveChat(p,game,i.requestId);const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const history=(await query('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 20',[p.id,game])).rows.reverse();
+   let lease;
+   try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceRate('chatDaily',p.id);await enforceRate('chatGlobalDaily','global');await reserveChat(p,game,i.requestId);const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const history=(await query('SELECT role,content FROM messages WHERE player_id=$1 AND game_id=$2 ORDER BY id DESC LIMIT 20',[p.id,game])).rows.reverse();
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
-   res.once('close',onClose);
+   res.once('close',onClose);if(res.destroyed)abort.abort();
+   let providerWork;
    try{
-    const stream=createChatStream(async emit=>{
+    const stream=createChatStream(emit=>(providerWork=(async()=>{
      const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,hubs:(await query('SELECT url,title FROM knowledge_hubs WHERE game_id=$1 ORDER BY created_at LIMIT 10',[game])).rows,history,mem:await storedMemoryContext(p.id,game),emit,signal:abort.signal});
      if(abort.signal.aborted)throw Error('Client disconnected.');
      const messageId=(await query("INSERT INTO messages(player_id,game_id,role,content,ui,live_sources) VALUES($1,$2,'assistant',$3,$4,$5) RETURNING id",[p.id,game,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[])])).rows[0].id;
@@ -198,10 +207,10 @@ const server=createServer(async(req,res)=>{
      }catch(error){console.error('Source contribution failed:',error.message);}
      await query("UPDATE messages SET live_sources=$1 WHERE id=$2 AND player_id=$3",[JSON.stringify(answer.liveSources||[]),messageId,p.id]);
      return answer;
-    });
+    })()));
     await pipeUIMessageStreamToResponse({response:res,stream,headers:{'X-Accel-Buffering':'no','Cache-Control':'no-cache'},keepAliveMs:15000});
-   }finally{res.off('close',onClose);}
-   }finally{activeChats.delete(lock);}return;
+   }finally{if(!res.writableFinished)abort.abort();if(providerWork)await providerWork.catch(()=>{});res.off('close',onClose);}
+   }finally{activeChats.delete(lock);await releaseChatLease(lease).catch(()=>console.warn('Chat lease cleanup failed'));}return;
   }
  }
  if(path==='/api/studio/game-lookup'&&method==='GET'){
@@ -285,6 +294,6 @@ const server=createServer(async(req,res)=>{
   if(j&&method==='POST'){const input=z.object({licenseVerified:z.boolean().optional()}).parse(await body(req));await reviewContribution(j[1],p.id,j[2],input);return json(res,200,{ok:true});}
  }
  return json(res,404,{error:'Not found'});
- }catch(e){if(res.headersSent){res.end();return;}if(e instanceof z.ZodError)return json(res,400,{error:e.issues.map(x=>x.message).join('; ')});console.error(e.message);json(res,e.status||500,{error:e.status?e.message:'Request failed. Check server logs.',...(e.code?{code:e.code}:{})});}
+ }catch(e){if(res.headersSent){res.end();return;}if(e instanceof z.ZodError)return json(res,400,{error:e.issues.map(x=>x.message).join('; ')});if(e.retryAfter)res.setHeader('Retry-After',String(e.retryAfter));if(!e.status||e.status>=500)console.error('HTTP request failed:',e.code||e.name||'Error');json(res,e.status||500,{error:e.status?e.message:'Request failed. Check server logs.',...(e.code?{code:e.code}:{})});}
 });
 server.listen(port,'0.0.0.0',()=>console.log('BetterGaming listening on '+port));
