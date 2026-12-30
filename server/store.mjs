@@ -48,7 +48,11 @@ export async function init(){
  }
 }
 export async function ensurePlayerGame(player,game){await query('INSERT INTO player_games(player_id,game_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[player,game]);}
-export async function memory(player,game){await ensurePlayerGame(player,game); return (await query('SELECT memory,progress,memory_revision,memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2',[player,game])).rows[0];}
+export async function memory(player,game){
+ const read=async()=>(await query('SELECT memory,progress,memory_revision,memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2',[player,game])).rows[0];
+ const existing=await read();if(existing)return existing;
+ await ensurePlayerGame(player,game);return read();
+}
 export async function enqueueWithin(sql,player,game,kind,payload){
  const id=randomUUID();
  await checkJobAdmission(sql,player,kind);
