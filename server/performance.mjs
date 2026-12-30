@@ -19,7 +19,7 @@ function routeKind(req){
 export function traceRequest(req,res,run){
  const route=routeKind(req);
  if(!route||Math.random()>=sampleRate())return run();
- const trace={id:randomUUID(),route,start:performance.now(),stages:{},queryCount:0,queryMs:0,bodyBytes:0,modelTurns:0,toolCalls:0,usage:{}};
+ const trace={id:randomUUID(),route,start:performance.now(),stages:{},queryCount:0,queryMs:0,bodyBytes:0,modelTurns:0,toolCalls:0,toolResults:0,toolFailures:0,usage:{}};
  res.setHeader('X-BetterGaming-Trace',trace.id);
  const write=res.write,end=res.end;
  const count=(chunk,encoding)=>{if(typeof chunk==='string')trace.bodyBytes+=Buffer.byteLength(chunk,typeof encoding==='string'?encoding:undefined);else if(chunk instanceof Uint8Array)trace.bodyBytes+=chunk.byteLength;};
@@ -28,7 +28,7 @@ export function traceRequest(req,res,run){
  let logged=false;
  const finish=()=>{
   if(logged)return;logged=true;
-  console.info('BG_PERF '+JSON.stringify({version:1,type:'request',traceId:trace.id,route,status:res.statusCode,completed:res.writableFinished,durationMs:round(performance.now()-trace.start),stages:trace.stages,queryCount:trace.queryCount,queryMs:round(trace.queryMs),bodyBytes:trace.bodyBytes,modelTurns:trace.modelTurns,toolCalls:trace.toolCalls,...(trace.chatPath?{chatPath:trace.chatPath}:{}),...trace.usage}));
+  console.info('BG_PERF '+JSON.stringify({version:1,type:'request',traceId:trace.id,route,status:res.statusCode,completed:res.writableFinished,durationMs:round(performance.now()-trace.start),stages:trace.stages,queryCount:trace.queryCount,queryMs:round(trace.queryMs),bodyBytes:trace.bodyBytes,modelTurns:trace.modelTurns,toolCalls:trace.toolCalls,toolResults:trace.toolResults,toolFailures:trace.toolFailures,...(trace.routing?{routing:trace.routing}:{}),...(trace.uiResult?{uiResult:trace.uiResult}:{}),...(trace.chatPath?{chatPath:trace.chatPath}:{}),...trace.usage}));
  };
  res.once('finish',finish);res.once('close',finish);
  return context.run(trace,run);
@@ -46,9 +46,17 @@ export function measureQuery(run){
 export function recordChatPath(path){const trace=context.getStore();if(trace&&['prefetched','prefetch_miss','agent'].includes(path))trace.chatPath=path;}
 export function countModelTurn(){const trace=context.getStore();if(trace)trace.modelTurns++;}
 export function countToolCall(){const trace=context.getStore();if(trace)trace.toolCalls++;}
-export function recordUsage(usage){
+export function countToolResult(ok){const trace=context.getStore();if(trace){trace.toolResults++;if(!ok)trace.toolFailures++;}}
+export function recordRouting(sort){const trace=context.getStore();if(trace&&['default','latency','throughput','price'].includes(sort))trace.routing=sort;}
+export function recordUiResult(result){const trace=context.getStore();if(trace&&['valid','invalid','none'].includes(result))trace.uiResult=result;}
+export function recordUsage(usage,costReportedCalls){
  const trace=context.getStore();if(!trace||!usage)return;
- for(const key of ['inputTokens','outputTokens','totalTokens','modelCalls'])if(Number.isFinite(usage[key]))trace.usage[key]=usage[key];
+ for(const key of ['inputTokens','outputTokens','totalTokens','modelCalls','cachedTokens','reasoningTokens'])if(Number.isFinite(usage[key])&&usage[key]>=0)trace.usage[key]=usage[key];
+ if(Number.isSafeInteger(costReportedCalls)&&costReportedCalls>=0&&costReportedCalls<=usage.modelCalls){
+  trace.usage.costReportedCalls=costReportedCalls;
+  // SDK totals may contain a partial cost if only some turns reported it.
+  if(costReportedCalls>0&&costReportedCalls===usage.modelCalls&&Number.isFinite(usage.cost)&&usage.cost>=0)trace.usage.costUsd=usage.cost;
+ }
 }
 export function recordQueueDelay(job){
  if(Math.random()>=sampleRate()||!['memory','gap','proposal','ingestion','chat_outbox'].includes(job.kind))return;
