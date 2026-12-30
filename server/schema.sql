@@ -205,7 +205,6 @@ CREATE INDEX IF NOT EXISTS api_keys_player_idx ON api_keys(player_id);
 CREATE INDEX IF NOT EXISTS games_catalog_title_idx ON games(title) WHERE scope='community' AND publication='published';
 CREATE INDEX IF NOT EXISTS games_owner_title_idx ON games(owner_id,title) WHERE owner_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS games_search_idx ON games USING GIN (to_tsvector('simple',title||' '||id));
-CREATE INDEX IF NOT EXISTS documents_search_idx ON documents USING GIN (to_tsvector('simple',path||' '||markdown));
 CREATE INDEX IF NOT EXISTS knowledge_sources_search_idx ON knowledge_sources USING GIN (to_tsvector('simple',title||' '||url));
 CREATE INDEX IF NOT EXISTS knowledge_sources_game_created_idx ON knowledge_sources(game_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS knowledge_hubs_game_created_idx ON knowledge_hubs(game_id,created_at);
@@ -283,3 +282,29 @@ CREATE TABLE IF NOT EXISTS chat_outbox (
 );
 CREATE INDEX IF NOT EXISTS chat_outbox_ready_idx ON chat_outbox(next_attempt_at,message_id) WHERE status='queued';
 CREATE INDEX IF NOT EXISTS chat_outbox_player_game_idx ON chat_outbox(player_id,game_id) WHERE status='queued';
+
+-- Indexed evidence sections are replaced in the same transaction as document edits.
+ALTER TABLE games ADD COLUMN IF NOT EXISTS knowledge_revision bigint NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS document_sections (
+ game_id text NOT NULL, path text NOT NULL, revision integer NOT NULL,
+ section_index integer NOT NULL, heading text NOT NULL, markdown text NOT NULL,
+ start_line integer NOT NULL, end_line integer NOT NULL,
+ section_sources jsonb NOT NULL, document_sources jsonb NOT NULL,
+ search_vector tsvector GENERATED ALWAYS AS (
+  setweight(to_tsvector('simple'::regconfig,heading),'A') ||
+  setweight(to_tsvector('simple'::regconfig,markdown),'B') ||
+  setweight(to_tsvector('simple'::regconfig,path),'C')
+ ) STORED,
+ PRIMARY KEY(game_id,path,section_index),
+ FOREIGN KEY(game_id,path) REFERENCES documents(game_id,path) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS document_sections_search_idx ON document_sections USING GIN(search_vector);
+DROP INDEX IF EXISTS documents_search_idx;
+CREATE OR REPLACE FUNCTION bump_knowledge_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ UPDATE games SET knowledge_revision=knowledge_revision+1 WHERE id=CASE WHEN TG_OP='DELETE' THEN OLD.game_id ELSE NEW.game_id END;
+ RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS document_knowledge_revision ON documents;
+CREATE TRIGGER document_knowledge_revision AFTER INSERT OR UPDATE OF markdown,revision,license OR DELETE ON documents
+ FOR EACH ROW EXECUTE FUNCTION bump_knowledge_revision();
