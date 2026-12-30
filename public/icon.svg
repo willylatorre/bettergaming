@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="BetterGaming">
+  <rect width="512" height="512" rx="104" fill="#141814"/>
+  <g transform="translate(138 138) rotate(-9 118 118)">
+    <rect width="236" height="236" rx="50" fill="#b8f477"/>
+    <rect x="45" y="45" width="63" height="146" rx="10" fill="#17200e"/>
+    <rect x="127" y="45" width="63" height="63" rx="10" fill="#17200e"/>
+    <rect x="127" y="127" width="63" height="63" rx="10" fill="#17200e"/>
+  </g>
+</svg>
