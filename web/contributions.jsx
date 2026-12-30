@@ -32,7 +32,14 @@ function Assessment({ assessment }) {
   </div>;
 }
 
-export function SubmissionCard({ proposal: p, me, onVote, onDecision, busy }) {
+const mirrorLabels={disabled:'Not configured',queued:'Queued',retry:'Retry scheduled',linked:'PR open',synced:'Merged',closed:'Closed',error:'Sync failed',conflict:'Needs attention'};
+function GitHubMirror({proposal:p,onRetry,busy,compact=false}){
+ if(!p.github_status)return null;
+ const url=p.github_pr_number&&p.github_repository&&/^[-\w.]+\/[-\w.]+$/.test(p.github_repository)?'https://github.com/'+p.github_repository+'/pull/'+p.github_pr_number:null;
+ return <div className="github-mirror"><small><GitPullRequest size={13}/> GitHub · {mirrorLabels[p.github_status]||p.github_status}{url&&<> · <a href={url} target="_blank" rel="noopener noreferrer">PR #{p.github_pr_number} <ExternalLink size={12}/></a></>}</small>{!compact&&p.github_error&&<p className="muted">{p.github_error}</p>}{!compact&&onRetry&&['error','conflict'].includes(p.github_status)&&<button type="button" className="secondary" disabled={busy} onClick={()=>onRetry(p)}>Retry GitHub sync</button>}</div>;
+}
+
+export function SubmissionCard({ proposal: p, me, onVote, onDecision, onMirrorRetry, busy }) {
   const publicPath = typeof location !== 'undefined' ? location.pathname + location.search + location.hash : '/games';
   const signedIn = !!me;
   const [reason,setReason]=useState(''),[rejecting,setRejecting]=useState(false);
@@ -63,6 +70,7 @@ export function SubmissionCard({ proposal: p, me, onVote, onDecision, busy }) {
     {p.kind === 'report' && <div className="submission-body"><p><strong>Reason:</strong> {reasonLabel[p.report_reason] || p.report_reason}</p><p>{p.note_text}</p>{p.quoted_text && <blockquote>{p.quoted_text}</blockquote>}</div>}
     {p.source_url && <a className="submission-source" href={p.source_url} target="_blank" rel="noopener noreferrer">View source <ExternalLink size={13} /></a>}
     <Assessment assessment={p.ai_assessment} />
+    {me?.admin&&<GitHubMirror proposal={p} onRetry={onMirrorRetry} busy={busy}/>}
     {p.reviewed_at&&<p className="muted">Reviewed by {p.reviewer||'Reviewer'} on {new Date(p.reviewed_at).toLocaleDateString()}{p.review_reason?' · '+p.review_reason:''}</p>}
     {me?.admin && p.status === 'pending' && <div className="actions submission-actions">
       <button type="button" className="primary contribution-approve" disabled={!!busy||stale} onClick={() => onDecision?.(p, 'approve', '')}><Check size={15} /> {p.kind === 'edit' ? 'Approve & merge' : 'Approve'}</button>
@@ -91,7 +99,7 @@ export function ContributionsTable({items,me,onVote,busyId,showAll=false}){
   <div className="contribution-table-scroll" role="region" aria-label="Community contributions" tabIndex={0}><table className="contribution-table"><thead><tr><th scope="col">Contribution</th><th scope="col">Game</th><th scope="col">Community vote</th><th scope="col">AI judge</th><th scope="col">Status</th><th scope="col">Submitted</th><th scope="col">Review</th></tr></thead><tbody>{filtered.map(p=>{
    const href=p.adminJob?'/community/review?job='+encodeURIComponent(p.id):'/contributions?id='+encodeURIComponent(p.id),assessment=p.ai_assessment;
    const state=p.kind==='edit'&&p.status==='pending'&&p.current_revision!=null&&Number(p.current_revision)!==Number(p.base_revision)?'stale':p.status;
-   return <tr key={(p.adminJob?'job:':'proposal:')+p.id}><td><a className="contribution-title" href={href}>{p.summary||kindLabel[p.kind]||p.kind}</a><small>{kindLabel[p.kind]||p.kind}{p.path?' · '+p.path:''}{p.author?' · '+p.author:''}</small></td><td>{p.game_title}</td><td><VoteButtons item={p} me={me} onVote={onVote} busy={busyId===p.id}/></td><td><span className={'contribution-safety '+(assessment?.safety||'unknown')}>{assessment?(assessment.safety||'unknown').replaceAll('_',' '):'Pending'}</span><small>{assessment?.recommendation?'Recommendation: '+assessment.recommendation.replaceAll('_',' '):'Not assessed'}</small></td><td><span className={'status '+state}>{statusLabel[state]||state}</span></td><td>{new Date(p.created_at).toLocaleDateString()}</td><td><a className={'contribution-review-link '+(me?.admin&&['pending','review'].includes(state)?'is-admin':'')} href={href}>{me?.admin&&['pending','review'].includes(state)?'Review':'View'} <GitPullRequest size={14}/></a></td></tr>;
+   return <tr key={(p.adminJob?'job:':'proposal:')+p.id}><td><a className="contribution-title" href={href}>{p.summary||kindLabel[p.kind]||p.kind}</a><small>{kindLabel[p.kind]||p.kind}{p.path?' · '+p.path:''}{p.author?' · '+p.author:''}</small></td><td>{p.game_title}</td><td><VoteButtons item={p} me={me} onVote={onVote} busy={busyId===p.id}/></td><td><span className={'contribution-safety '+(assessment?.safety||'unknown')}>{assessment?(assessment.safety||'unknown').replaceAll('_',' '):'Pending'}</span><small>{assessment?.recommendation?'Recommendation: '+assessment.recommendation.replaceAll('_',' '):'Not assessed'}</small></td><td><span className={'status '+state}>{statusLabel[state]||state}</span>{me?.admin&&<GitHubMirror proposal={p} compact/>}</td><td>{new Date(p.created_at).toLocaleDateString()}</td><td><a className={'contribution-review-link '+(me?.admin&&['pending','review'].includes(state)?'is-admin':'')} href={href}>{me?.admin&&['pending','review'].includes(state)?'Review':'View'} <GitPullRequest size={14}/></a></td></tr>;
   })}</tbody></table>{!filtered.length&&<p className="contribution-empty muted">No matching contributions.</p>}</div>
  </div>;
 }
@@ -111,7 +119,8 @@ function ContributionDetail({id,me}){
  useEffect(()=>{let live=true;load().then(value=>{if(live)setItem(value)}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[id,me?.admin]);
  async function vote(p,value){setBusy(true);setError('');try{const result=await api('/api/proposals/'+p.id+'/vote',{value});setItem(old=>({...old,...result,my_vote:result.myVote}))}catch(e){setError(e.message)}finally{setBusy(false)}}
  async function decide(p,action,reason){setBusy(true);setError('');try{const result=await api('/api/admin/proposals/'+p.id+'/'+action,{reason});setItem(await load());setNotice(result.status==='approved'?(p.kind==='edit'?'Contribution merged into published knowledge.':'Submission approved; no document was changed.'):'Contribution rejected.')}catch(e){setError(e.message);try{setItem(await load())}catch{}}finally{setBusy(false)}}
- return <div className="contribution-detail">{error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="notice" role="status">{notice}</p>}{loading?<p className="muted">Loading proposed change…</p>:item?<SubmissionCard proposal={item} me={me} onVote={vote} onDecision={decide} busy={busy}/>:null}</div>;
+ async function retry(p){setBusy(true);setError('');try{await api('/api/admin/proposals/'+p.id+'/github-retry',{});setItem(await load());setNotice('GitHub synchronization queued.')}catch(e){setError(e.message)}finally{setBusy(false)}}
+ return <div className="contribution-detail">{error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="notice" role="status">{notice}</p>}{loading?<p className="muted">Loading proposed change…</p>:item?<SubmissionCard proposal={item} me={me} onVote={vote} onDecision={decide} onMirrorRetry={retry} busy={busy}/>:null}</div>;
 }
 export function ContributionForm({ game, doc, kind, onClose, onSubmitted, notify }) {
   const [draft, setDraft] = useState(doc.markdown || '');

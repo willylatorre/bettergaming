@@ -31,6 +31,7 @@ if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_
 await init();
 await initAuth();
 const interval=setInterval(()=>{void workerTick('memory');void workerTick('knowledge');void dispatchChatOutbox();},1500);interval.unref();
+const mirrorInterval=setInterval(()=>void dispatchKnowledgeMirror(),5000);mirrorInterval.unref();
 const rateCleanup=setInterval(()=>void cleanRateLimits().catch(()=>console.warn('Rate limit cleanup failed')),15*60*1000);rateCleanup.unref();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function body(req){const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>1500000)throw Object.assign(Error('Request too large'),{status:413});chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{throw Object.assign(Error('Invalid JSON'),{status:400});}}
@@ -299,6 +300,8 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(path==='/api/admin/jobs'&&method==='GET'&&new URL(req.url,'http://localhost').searchParams.get('summary')==='1')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.created_at,g.title,jsonb_build_object('summary',j.result->>'summary','path',j.result->>'path','evaluation',j.result->'evaluation') AS result FROM jobs j JOIN games g ON g.id=j.game_id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
   if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'url' AS url,j.result,j.error,j.created_at,j.reviewed_at,(j.payload->>'licenseGranted'='true') AS license_granted,g.title,g.publication,CASE WHEN j.kind='game' THEN g.logo ELSE '' END AS logo,p.email AS contributor FROM jobs j JOIN games g ON g.id=j.game_id JOIN players p ON p.id=j.player_id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
   if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true}));
+  const mirrorRetry=path.match(/^\/api\/admin\/proposals\/([a-f0-9-]{36})\/github-retry$/);
+  if(mirrorRetry&&method==='POST')return (await retryMirror(mirrorRetry[1]))?json(res,200,{ok:true}):json(res,409,{error:'No failed GitHub synchronization to retry.'});
   const proposalReview=path.match(/^\/api\/admin\/proposals\/([a-f0-9-]{36})\/(approve|reject)$/);
   if(proposalReview&&method==='POST'){
    const {reason}=z.object({reason:z.string().trim().max(1000).optional().default('')}).parse(await body(req));
