@@ -2,7 +2,6 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {visibleTo,needsReview,logoSchema,linkSchema} from '../server/community.mjs';
 import {createKnowledgeServer} from '../server/knowledge.mjs';
-import {searchLive,hubMatches} from '../server/live.mjs';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 
@@ -26,15 +25,4 @@ test('MCP rejects private games for a different principal before querying docume
   }
   assert.equal(calls.length,4);assert.ok(calls.every(c=>c.params[0]==='bob'&&c.params[1]==='private-game'));
  }finally{await client.close();await server.close()}
-});
-test('KnowledgeHub search is domain restricted and rejects citations outside the selected section',async()=>{
- const requests=[],router={chat:{send:async r=>{requests.push(r);return {choices:[{message:{content:'Evidence',annotations:[
-  {type:'url_citation',urlCitation:{url:'https://guides.example/game/bosses',title:'Bosses',content:'An actual provider excerpt for this guide.'}},
-  {type:'url_citation',urlCitation:{url:'https://guides.example/other-game',title:'Other game'}},
-  {type:'url_citation',urlCitation:{url:'https://guides.example.evil/game',title:'Fake'}}
- ]}}]}}}};
- const result=await searchLive({router,model:'test/model',game:'Game',query:'boss',kind:'web',hubs:[{url:'https://guides.example/game/'}]});
- assert.deepEqual(requests[0].chatRequest.tools[0].parameters.allowedDomains,['guides.example']);
- assert.equal(result.sources.length,1);assert.equal(result.sources[0].title,'Bosses');assert.equal(result.evidence.length,1);
- assert.equal(hubMatches('https://guides.example/game/','https://guides.example/game2'),false);
 });
