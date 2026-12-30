@@ -1,5 +1,5 @@
 import { betterAuth } from 'better-auth';
-import { jwt } from 'better-auth/plugins';
+import { jwt,bearer } from 'better-auth/plugins';
 import { mcp, requireMcpAuth } from '@better-auth/mcp';
 import { getMigrations } from 'better-auth/db/migration';
 import { fromNodeHeaders,toNodeHandler } from 'better-auth/node';
@@ -14,11 +14,12 @@ import {enforceRate} from './rate-limits.mjs';
 const origin=process.env.APP_ORIGIN||'http://localhost:3000';
 const google=googleProviderOptions();
 export const googleEnabled=!!google;
+export const nativeEmailEnabled=process.env.ENABLE_NATIVE_EMAIL_AUTH==='true';
 export const auth=betterAuth({
  baseURL:origin,basePath:'/api/auth',secret:process.env.APP_SECRET,database:db,
  emailAndPassword:{enabled:true},socialProviders:google?{google}:{},account:{accountLinking:{enabled:true,disableImplicitLinking:true,allowDifferentEmails:false}},trustedOrigins:[origin,...(process.env.NODE_ENV!=='production'?['http://localhost:5173']:[])],
  disabledPaths:['/token'],
- plugins:[jwt({disableSettingJwtHeader:true}),mcp({loginPage:'/sign-in',consentPage:'/consent',resource:origin+'/mcp',scopes:['openid','profile','email','offline_access','knowledge:read'],allowDynamicClientRegistration:true,allowUnauthenticatedClientRegistration:true})]
+ plugins:[...(nativeEmailEnabled?[bearer({requireSignature:true})]:[]),jwt({disableSettingJwtHeader:true}),mcp({loginPage:'/sign-in',consentPage:'/consent',resource:origin+'/mcp',scopes:['openid','profile','email','offline_access','knowledge:read'],allowDynamicClientRegistration:true,allowUnauthenticatedClientRegistration:true})]
 });
 export async function initAuth(){
  const migration=await getMigrations(auth.options);await migration.runMigrations();await migratePlayerIdentity(query);
