@@ -12,7 +12,7 @@ import './style.css';
 import {Landing,NotFound,Pricing,Mark} from './landing.jsx';
 import {routeForPath,postLoginDestination} from './routes.mjs';
 import {api} from './api.mjs';
-import {workspaceLocation,workspaceHref,libraryGames,selectedGame,gameStateFor,putGameState} from './workspace.mjs';
+import {workspaceLocation,workspaceHref,libraryGames,selectedGame,gameStateFor,createWorkspaceCache,mergeHistoryPage} from './workspace.mjs';
 import {NavigationDrawer,useSmallViewport} from './navigation-drawer.jsx';
 const initials=s=>s?.split(' ').slice(0,2).map(t=>t[0]).join('')||'BG';
 function Brand(){return <div className="brand"><Mark/><strong>better<span>gaming</span><small> /</small></strong></div>}
@@ -71,12 +71,12 @@ function SettingsPage({me,entitlement,notify,refresh}){
 }
 const gameNavViews=[['chat','Conversation',MessagesSquare],['knowledge','Knowledge',Database],['memory','Player memory',BookOpen]];
 const scopeText=g=>g.scope==='local'?'Private game':g.publication==='pending'?'Awaiting review':'Community game';
-function WorkspaceNavigation({game,games,view,go,select,add,me,signOut}){
+function WorkspaceNavigation({game,games,view,go,select,prefetch,add,me,signOut}){
  return <div className="workspace-navigation">
   <Brand/>
   {game?<div className="workspace-current"><span className="workspace-label">Current game</span><div className="workspace-current-game"><GameLogo game={game}/><div><strong>{game.title}</strong><small>{scopeText(game)}</small></div></div><nav aria-label={game.title+' workspace'}>{gameNavViews.map(([id,label,Icon])=><button key={id} className={'nav '+(view===id?'active':'')} aria-current={view===id?'page':undefined} onClick={()=>go(id)}><Icon size={18}/>{label}</button>)}</nav></div>:<p className="muted workspace-no-game">Choose a game to start a conversation.</p>}
   <div className="workspace-games"><div className="workspace-section-title"><span>Your games</span><button className="workspace-icon-button" aria-label="Add game" onClick={add}><Plus size={18}/></button></div>
-   {games.map(g=><button className={'game-nav '+(g.id===game?.id?'selected':'')} key={g.id} aria-pressed={g.id===game?.id} onClick={()=>select(g.id)}><GameLogo game={g}/><span className="workspace-game-title">{g.title}<small>{g.scope==='local'?'Private':g.publication==='pending'?'Pending review':'Community'}</small></span>{g.id===game?.id&&<CheckCircle2 size={16} className="workspace-game-check"/>}</button>)}
+   {games.map(g=><button className={'game-nav '+(g.id===game?.id?'selected':'')} key={g.id} aria-pressed={g.id===game?.id} onPointerEnter={()=>prefetch(g.id)} onFocus={()=>prefetch(g.id)} onClick={()=>select(g.id)}><GameLogo game={g}/><span className="workspace-game-title">{g.title}<small>{g.scope==='local'?'Private':g.publication==='pending'?'Pending review':'Community'}</small></span>{g.id===game?.id&&<CheckCircle2 size={16} className="workspace-game-check"/>}</button>)}
    {!games.length&&<p className="muted workspace-no-game">Your library is empty.</p>}
   </div>
   <div className="workspace-global"><span className="workspace-label">BetterGaming</span><a className="nav" href="/games"><Globe size={18}/> Browse community</a><a className="nav" href="/contributions"><GitPullRequest size={18}/> Contributions</a>{me.admin&&<button className={'nav '+(view==='review'?'active':'')} onClick={()=>go('review')}><GitPullRequest size={18}/> Community review</button>}<button className={'nav '+(view==='settings'?'active':'')} onClick={()=>go('settings')}><Settings size={18}/> Settings</button></div>
@@ -85,32 +85,101 @@ function WorkspaceNavigation({game,games,view,go,select,add,me,signOut}){
 }
 function App(){
  const [me,setMe]=useState(undefined),[entitlement,setEntitlement]=useState(null),[games,setGames]=useState([]),[loaded,setLoaded]=useState(false),[route,setRoute]=useState(location.pathname+location.search),[states,setStates]=useState({}),[stateErrors,setStateErrors]=useState({}),[toast,setToast]=useState(''),[sidebar,setSidebar]=useState(false),[adding,setAdding]=useState(false);
- const session=useRef(null),requests=useRef({}),toastTimer=useRef(null),navPerf=useRef(null);
+ const [cache]=useState(()=>createWorkspaceCache()),session=useRef(null),messageRequests=useRef(new Map()),toastTimer=useRef(null),navPerf=useRef(null);
  const compact=useSmallViewport('(max-width: 900px)');
  const selection=workspaceLocation(route),library=libraryGames(games),game=selectedGame(games,selection.game),active=game?.id||'',view=selection.view==='review'&&!me?.admin?'chat':selection.view,state=gameStateFor(states,active);
  const notify=useCallback(m=>{setToast(m);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),4500)},[]);
  const navigate=(path,{replace=false}={})=>{if(!replace&&path!==location.pathname+location.search){const target=workspaceLocation(path);if(target.view==='chat'){finishPerf(navPerf.current,'interrupted');navPerf.current=beginPerf('navigation',states[target.game]?'warm':'cold');}else{finishPerf(navPerf.current,'interrupted');navPerf.current=null;}}setAdding(false);if(path!==location.pathname+location.search){history[replace?'replaceState':'pushState']({},'',path);setRoute(path);}setSidebar(false);};
  const go=(next,id=active)=>navigate(workspaceHref(id,next));
  useEffect(()=>{const pop=()=>{setRoute(location.pathname+location.search);setAdding(false);setSidebar(false)};window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop)},[]);
- async function refreshMe(){try{const x=await api('/api/me');if(session.current!==x.email){session.current=x.email;requests.current={};setStates({});setStateErrors({});setLoaded(false);setGames([])}setMe(x);try{setEntitlement(await api('/api/entitlements'))}catch{setEntitlement(null)}return x}catch{session.current=null;setMe(null)}}
- async function refreshGames(){const owner=session.current;const g=await api('/api/games');if(session.current===owner){setGames(g);setLoaded(true)}return g}
- const refreshState=useCallback(async id=>{if(!id)return;const owner=session.current,version=(requests.current[id]||0)+1;requests.current[id]=version;
-  try{const value=await api('/api/games/'+id+'/state');if(session.current===owner&&requests.current[id]===version){setStates(old=>putGameState(old,id,value));setStateErrors(old=>({...old,[id]:''}));return value}}
-  catch(e){if(session.current===owner&&requests.current[id]===version)setStateErrors(old=>({...old,[id]:e.message}));}
- },[]);
- useEffect(()=>{if(selection.view==='chat')navPerf.current=beginPerf('navigation','cold');void refreshMe()},[]);
+ const clearSession=useCallback(()=>{
+  session.current=null;cache.reset();messageRequests.current.clear();setMe(null);setEntitlement(null);setGames([]);setStates({});setStateErrors({});setLoaded(false);setSidebar(false);
+ },[cache]);
+ const publishCache=useCallback(()=>setStates(cache.snapshot()),[cache]);
+ async function bootstrap(){
+  const owner={};session.current=owner;cache.reset();messageRequests.current.clear();setStates({});setStateErrors({});setGames([]);setLoaded(false);setMe(undefined);
+  try{
+   if(['sign-in','consent'].includes(routeForPath(location.pathname))){
+    const x=await api('/api/me');if(session.current===owner)setMe(x);return x;
+   }
+   const value=await api('/api/workspace?game='+encodeURIComponent(workspaceLocation(location.pathname+location.search).game));
+   if(session.current!==owner)return;
+   cache.seed(value.state);publishCache();setMe(value.me);setEntitlement(value.entitlement);setGames(value.games);setLoaded(true);return value.me;
+  }catch(e){if(session.current===owner){clearSession();if(e.status!==401)notify(e.message);}}
+ }
+ async function refreshMe(){
+  const owner=session.current;
+  try{
+   const [x,access]=await Promise.all([api('/api/me'),api('/api/entitlements').catch(()=>null)]);
+   if(session.current===owner){if(x.email!==me?.email)return bootstrap();setMe(x);setEntitlement(access);}
+   return x;
+  }catch(e){if(session.current===owner){if(e.status===401)clearSession();else notify(e.message);}}
+ }
+ async function refreshGames(){
+  const owner=session.current;if(!owner)return [];const g=await api('/api/games');
+  if(session.current===owner){const allowed=new Set(libraryGames(g).map(game=>game.id));for(const id of Object.keys(cache.snapshot()))if(!allowed.has(id))cache.discard(id);publishCache();setGames(g);setLoaded(true);}
+  return g;
+ }
+ const refreshState=useCallback(async(id,{force=false}={})=>{
+  if(!id||!session.current)return;
+  const owner=session.current;
+  try{
+   const value=await cache.load(id,signal=>api('/api/games/'+id+'/state',undefined,{signal}),{force});
+   if(session.current===owner&&value){publishCache();setStateErrors(old=>old[id]?{...old,[id]:''}:old);return cache.get(id);}
+  }catch(e){if(session.current===owner){if(e.status===401){clearSession();return;}if(e.status===404){cache.discard(id);publishCache();}setStateErrors(old=>({...old,[id]:e.message}));}}
+ },[cache,publishCache,clearSession]);
+ const refreshMemory=useCallback(async(id,expectedEpoch=cache.owner())=>{
+  const owner=session.current,epoch=cache.owner();if(!owner||epoch!==expectedEpoch||!cache.get(id))return;
+  try{
+   const value=await api('/api/games/'+id+'/memory');
+   if(session.current!==owner||value.gameId!==id)return;
+   cache.patch(id,epoch,old=>BigInt(value.memory_revision??0)<BigInt(old.memory_revision??0)?old:{...old,...value});publishCache();
+  }catch(e){if(session.current===owner&&e.status===401)clearSession();}
+ },[cache,publishCache,clearSession]);
+ const loadMessages=useCallback(async(id,direction,expectedEpoch=cache.owner())=>{
+  const owner=session.current,epoch=cache.owner(),initial=cache.get(id);
+  if(!owner||epoch!==expectedEpoch||!initial)return;
+  const key=id+':'+direction;
+  if(messageRequests.current.has(key)){
+   const result=await messageRequests.current.get(key);
+   if(direction==='before'||session.current!==owner)return result;
+   // A second completed stream may have committed after the previous delta read.
+   return loadMessages(id,direction,epoch);
+  }
+  const cursor=direction==='before'?initial.nextBefore:String(initial.messages.at(-1)?.id??0);
+  if(cursor===null||cursor===undefined)return initial;
+  const pending=(async()=>{
+   try{
+    let anchor=cursor;
+    // Normal completion adds two rows. Catch up a bounded number of pages if
+    // another device wrote more, then refresh the latest contiguous window.
+    for(let i=0;i<4;i++){
+     const page=await api('/api/games/'+id+'/messages?'+direction+'='+encodeURIComponent(anchor));
+     if(session.current!==owner||page.gameId!==id)return;
+     cache.patch(id,epoch,old=>mergeHistoryPage(old,page,direction,cursor));publishCache();
+     if(direction==='before'||!page.nextAfter)return cache.get(id);
+     anchor=page.nextAfter;
+    }
+    return refreshState(id,{force:true});
+   }catch(e){if(session.current===owner){if(e.status===401)clearSession();else if(e.status===404){cache.discard(id);publishCache();}else notify(e.message);}return undefined;}
+  })().finally(()=>{if(messageRequests.current.get(key)===pending)messageRequests.current.delete(key);});
+  messageRequests.current.set(key,pending);return pending;
+ },[cache,publishCache,refreshState,clearSession,notify]);
+ const prefetch=id=>{if(id!==active&&me&&loaded&&(!entitlement?.enforced||entitlement.active)&&!navigator.connection?.saveData)void refreshState(id);};
+ useEffect(()=>{if(selection.view==='chat')navPerf.current=beginPerf('navigation','cold');void bootstrap()},[]);
  useEffect(()=>{if(navPerf.current&&me&&loaded&&active&&state&&view==='chat'&&(!selection.game||selection.game===active)){const trace=navPerf.current;navPerf.current=null;requestAnimationFrame(()=>requestAnimationFrame(()=>finishPerf(trace)));}},[me,loaded,active,state,view,selection.game]);
- useEffect(()=>{if(!me)return;if(routeForPath(location.pathname)==='sign-in'){location.replace(postLoginDestination(location.pathname,new URLSearchParams(location.search).has('oauth_error')?'':location.search));return;}if(routeForPath(location.pathname)!=='consent')refreshGames().catch(e=>{setLoaded(true);notify(e.message)})},[me?.email]);
+ useEffect(()=>{if(me&&routeForPath(location.pathname)==='sign-in')location.replace(postLoginDestination(location.pathname,new URLSearchParams(location.search).has('oauth_error')?'':location.search));},[me?.email]);
  useEffect(()=>{if(loaded&&active&&selection.game!==active&&routeForPath(location.pathname)==='workspace')navigate(workspaceHref(active,view),{replace:true})},[loaded,active,selection.game,view]);
- useEffect(()=>{if(me&&active)void refreshState(active)},[active,me?.email]);
- async function created(id){await refreshGames();setAdding(false);go('chat',id)}
- async function signOut(){try{await api('/api/auth/sign-out',{});session.current=null;requests.current={};setMe(null);setEntitlement(null);setGames([]);setStates({});setStateErrors({});setLoaded(false);setSidebar(false)}catch(e){notify(e.message)}}
+ useEffect(()=>{if(me&&active&&loaded&&['chat','memory','knowledge'].includes(view))void refreshState(active)},[active,view,me?.email,loaded,refreshState]);
+ useEffect(()=>{if(me&&active&&view==='memory'&&loaded&&state)void refreshMemory(active)},[active,view,me?.email,loaded,Boolean(state),refreshMemory]);
+ async function created(id){const owner=session.current;await refreshGames();if(session.current===owner){setAdding(false);go('chat',id)}}
+ async function signOut(){try{await api('/api/auth/sign-out',{});clearSession()}catch(e){notify(e.message)}}
  const add=()=>{setSidebar(false);setAdding(true)};
  if(me===undefined)return <div className="auth-page"><LoaderCircle className="spin"/></div>;
- if(!me)return <><Login onLogin={refreshMe}/><a className="public-browse" href="/games">Browse community games</a></>;
+ if(!me)return <><Login onLogin={bootstrap}/><a className="public-browse" href="/games">Browse community games</a></>;
  if(routeForPath(location.pathname)==='consent')return <Consent/>;
  if(routeForPath(location.pathname)==='sign-in')return <div className="auth-page"><LoaderCircle className="spin"/></div>;
- const blocked=entitlement?.enforced&&!entitlement.active,gameView=['chat','knowledge','memory'].includes(view),showChat=gameView&&view==='chat'&&!adding&&!blocked,nav=<WorkspaceNavigation game={game} games={library} view={view} go={go} select={id=>go(gameView?view:'chat',id)} add={add} me={me} signOut={signOut}/>;
+ const blocked=entitlement?.enforced&&!entitlement.active,gameView=['chat','knowledge','memory'].includes(view),showChat=gameView&&view==='chat'&&!adding&&!blocked,nav=<WorkspaceNavigation game={game} games={library} view={view} go={go} select={id=>go(gameView?view:'chat',id)} prefetch={prefetch} add={add} me={me} signOut={signOut}/>;
  const title=view==='settings'?'Settings':view==='review'?'Community review':gameNavViews.find(([id])=>id===view)?.[1]||'Conversation';
  return <div className="app workspace-app">
   {!compact&&<aside className="workspace-sidebar" aria-label="Workspace navigation">{nav}</aside>}
@@ -121,8 +190,8 @@ function App(){
     {gameView&&game&&<span className="workspace-header-scope">{game.scope==='local'?<Lock size={14}/>:<Globe size={14}/>}<span>{scopeText(game)}</span></span>}
    </header>
    {compact&&gameView&&game&&<nav className="workspace-mobile-tabs" aria-label={game.title+' views'}>{gameNavViews.map(([id,label,Icon])=><button className={view===id?'active':''} key={id} aria-current={view===id?'page':undefined} onClick={()=>go(id)}><Icon size={16}/><span>{id==='chat'?'Chat':id==='memory'?'Memory':label}</span></button>)}</nav>}
-   {blocked&&gameView?<div className="content"><div className="panel stack"><h1>Access inactive</h1><p>Your hosted companion access is not active. Public game knowledge and MCP remain free.</p><a className="secondary" href="/games">Browse community games</a></div></div>:adding?<div className="content"><GameForm api={api} notify={notify} onCreated={created} onClose={()=>setAdding(false)}/></div>:view==='review'&&me.admin?<CommunityDashboard api={api} notify={notify}/>:view==='settings'?<SettingsPage me={me} entitlement={entitlement} notify={notify} refresh={refreshMe}/>:!loaded?<div className="content" role="status"><LoaderCircle className="spin"/> Loading your games…</div>:!game?<div className="welcome"><h1>Choose a game</h1><p>Add a private game or browse community games to start your own conversation.</p><div className="actions workspace-empty-actions"><button className="primary" onClick={add}>Add a game</button><a className="secondary" href="/games">Browse games</a></div></div>:view==='knowledge'?<Studio key={active} me={me} games={games} active={active} fixedGame notify={notify} onGames={refreshGames}/>:view==='memory'&&state?<PlayerMemory key={active} game={game} state={state} notify={notify} onRefresh={()=>refreshState(active)}/>:!state?<div className="content" role="status">{stateErrors[active]?<><p className="error">{stateErrors[active]}</p><button className="secondary" onClick={()=>refreshState(active)}>Retry</button></>:<><LoaderCircle className="spin"/> Loading {game.title}…</>}</div>:null}
-   {library.filter(g=>states[g.id]).map(g=><div className="workspace-chat-slot" key={g.id} hidden={!(showChat&&g.id===active)}><Chat key={me.email+':'+g.id} canSave={true} game={g} state={states[g.id]} visible={showChat&&g.id===active} notify={notify} onRefresh={refreshState}/></div>)}
+   {blocked&&gameView?<div className="content"><div className="panel stack"><h1>Access inactive</h1><p>Your hosted companion access is not active. Public game knowledge and MCP remain free.</p><a className="secondary" href="/games">Browse community games</a></div></div>:adding?<div className="content"><GameForm api={api} notify={notify} onCreated={created} onClose={()=>setAdding(false)}/></div>:view==='review'&&me.admin?<CommunityDashboard api={api} notify={notify}/>:view==='settings'?<SettingsPage me={me} entitlement={entitlement} notify={notify} refresh={refreshMe}/>:!loaded?<div className="content" role="status"><LoaderCircle className="spin"/> Loading your games…</div>:!game?<div className="welcome"><h1>Choose a game</h1><p>Add a private game or browse community games to start your own conversation.</p><div className="actions workspace-empty-actions"><button className="primary" onClick={add}>Add a game</button><a className="secondary" href="/games">Browse games</a></div></div>:view==='knowledge'?<Studio key={active} me={me} games={games} active={active} fixedGame notify={notify} onGames={refreshGames}/>:view==='memory'&&state?<PlayerMemory key={active} game={game} state={state} notify={notify} onRefresh={()=>refreshMemory(active)}/>:!state?<div className="content" role="status">{stateErrors[active]?<><p className="error">{stateErrors[active]}</p><button className="secondary" onClick={()=>refreshState(active,{force:true})}>Retry</button></>:<><LoaderCircle className="spin"/> Loading {game.title}…</>}</div>:null}
+   {library.filter(g=>states[g.id]).map(g=><div className="workspace-chat-slot" key={g.id} hidden={!(showChat&&g.id===active)}><Chat key={cache.owner()+':'+g.id} sessionEpoch={cache.owner()} canSave={true} game={g} state={states[g.id]} visible={showChat&&g.id===active} notify={notify} onLoadMessages={loadMessages} onMemoryRefresh={refreshMemory}/></div>)}
   </main>{toast&&<div className="toast">{toast}</div>}</div>
 }
 const entryRoute=routeForPath(location.pathname);

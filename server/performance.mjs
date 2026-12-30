@@ -12,7 +12,7 @@ function routeKind(req){
  if(req.method==='POST'&&/^\/api\/games\/[a-z0-9-]+\/chat$/.test(path))return 'chat';
  if(req.method!=='GET')return null;
  if(/^\/api\/games\/[a-z0-9-]+\/state$/.test(path))return 'state';
- return ({'/api/me':'session','/api/games':'library','/api/entitlements':'entitlements'})[path]||null;
+ return ({'/api/workspace':'workspace','/api/me':'session','/api/games':'library','/api/entitlements':'entitlements'})[path]||null;
 }
 
 // No user identifiers, URLs, SQL, prompts, messages or provider response bodies.
