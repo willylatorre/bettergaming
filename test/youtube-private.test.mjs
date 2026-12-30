@@ -66,3 +66,40 @@ test('OpenRouter transcription uses the shared key and base64 JSON payload', asy
 test('YouTube extraction rejects non-YouTube URLs before invoking external tools', async () => {
   await assert.rejects(extractYouTube('https://example.com/watch?v=XxMB1egPXls'), /video ID/);
 });
+
+test('admin extraction queue isolates drafts, limits active jobs and expires results',async()=>{
+ const {createYoutubeJobs}=await import('../server/youtube-jobs.mjs');
+ let resolve,now=1000;const jobs=createYoutubeJobs({clock:()=>now,ttl:100,extract:()=>new Promise(r=>{resolve=r})});
+ const job=jobs.start('admin-a',{url:'https://youtu.be/XxMB1egPXls'});
+ assert.equal(job.status,'running');
+ assert.equal(jobs.start('admin-a',{url:'https://youtube.com/watch?v=XxMB1egPXls&t=4'}).id,job.id);
+ assert.throws(()=>jobs.start('admin-b',{url:'https://youtu.be/XxMB1egPXls'}),/Another/);
+ assert.throws(()=>jobs.read('admin-b',job.id),/not found/);
+ await new Promise(r=>setImmediate(r));
+ resolve({text:'Authorized test speech',title:'Example',id:'XxMB1egPXls',url:'https://youtube.com/watch?v=XxMB1egPXls',method:'captions'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(jobs.read('admin-a',job.id).result.text,'Authorized test speech');
+ now+=101;assert.throws(()=>jobs.read('admin-a',job.id),/expired/);
+});
+test('queue reports a typed extraction failure and releases the active slot',async()=>{
+ const {createYoutubeJobs}=await import('../server/youtube-jobs.mjs');
+ const jobs=createYoutubeJobs({extract:async()=>{throw Object.assign(Error('YouTube is rate limiting the server.'),{status:502})}});
+ const job=jobs.start('admin',{url:'https://youtu.be/XxMB1egPXls'});
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(jobs.read('admin',job.id),{id:job.id,status:'failed',error:'YouTube is rate limiting the server.'});
+ assert.notEqual(jobs.start('admin',{url:'https://youtu.be/XxMB1egPXls'}).id,job.id);
+});
+test('audio fallback probes ffmpeg with -version and completes without real downloads',async()=>{
+ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const dir=await mkdtemp(join(tmpdir(),'bg-fake-extraction-'));
+ const yt=join(dir,'yt-dlp'),ff=join(dir,'ffmpeg');
+ const keys=['YT_DLP_PATH','FFMPEG_PATH','OPENROUTER_API_KEY'];const previous=keys.map(k=>process.env[k]);
+ try{
+  await writeFile(yt,'#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\ncase "$*" in *--skip-download*) exit 0;; esac\nwhile [ "$1" != "-o" ]; do shift; done\nfile="$(printf "%s" "$2" | sed "s/%(ext)s/mp3/")"\nprintf fake > "$file"\n',{mode:0o700});
+  await writeFile(ff,'#!/bin/sh\nif [ "$1" = "-version" ]; then exit 0; fi\nif [ "$1" = "--version" ]; then exit 8; fi\nfor arg in "$@"; do last="$arg"; done\nprintf fake > "$last"\n',{mode:0o700});
+  process.env.YT_DLP_PATH=yt;process.env.FFMPEG_PATH=ff;process.env.OPENROUTER_API_KEY='test-key';
+  const result=await extractYouTube('https://youtu.be/XxMB1egPXls',{title:'Fixture',fetchImpl:async()=>new Response(JSON.stringify({text:'Authorized speech fixture.'}),{status:200})});
+  assert.equal(result.text,'Authorized speech fixture.');assert.match(result.method,/Audio transcription/);
+ }finally{keys.forEach((key,i)=>{if(previous[i]===undefined)delete process.env[key];else process.env[key]=previous[i]});await rm(dir,{recursive:true,force:true})}
+});
