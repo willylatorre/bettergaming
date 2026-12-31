@@ -1,0 +1,7 @@
+# Chat composer
+
+Enter inserts a new line. Ctrl/Command+Enter or the send button submits; Escape stops an active generation. The microphone uses browser SpeechRecognition (or webkitSpeechRecognition) and requires browser support and permission. Some implementations send speech to the browser vendor's recognition service; unsupported browsers can still type. Recognition never submits automatically.
+
+Attach, paste or drag up to three JPEG, PNG or WebP images. Large screenshots are compressed locally; each encoded attachment is capped at 400,000 characters, keeping requests inside the existing 1.5 MB JSON body cap. Images are stored privately in the owning player's message row and fetched separately by authorized message/image endpoints; workspace history carries only the count. The current attached images are sent to OpenRouter's Responses API using the server's `CHAT_VISION_MODEL` (default `google/gemini-3-flash-preview`). Text-only requests retain the usual configured model. Older screenshots remain visible but are not retransmitted on subsequent turns. Use a vision model that supports tools and Responses when overriding this setting.
+
+The activity panel uses actual, allowlisted MCP and live-search execution events. Labels come from known tool names and broad query categories, not generated reasoning or raw arguments. The UI retains the redacted activity after the reply is saved and reloaded. Model/provider reasoning, private arguments and tool results are never shown.

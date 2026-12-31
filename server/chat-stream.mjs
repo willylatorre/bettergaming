@@ -1,8 +1,8 @@
 import { createUIMessageStream } from 'ai';
 import { normalizeUi } from './ui.mjs';
 
-const toolNames=new Set(['get_game_info','search_knowledge','read_document','list_documents','search_sources','search_live']);
-const liveKinds=new Set(['web','image','video']);
+import {TOOL_NAMES,safeToolInput} from '../shared/chat-activity.mjs';
+const toolNames=new Set(TOOL_NAMES);
 
 // Each attempt has a distinct AI SDK text part; the most recent part wins.
 // Native tool parts are a small, redacted view of real agent tool executions.
@@ -38,7 +38,7 @@ export function createChatStream(run){
     if(event.type==='delta')append(event.text);
     if(event.type==='tool-start'&&toolNames.has(event.name)&&typeof event.id==='string'&&event.id.length>0&&event.id.length<=200&&!seenTools.has(event.id)&&seenTools.size<40){
      seenTools.add(event.id);activeTools.add(event.id);
-     const input=event.name==='search_live'&&liveKinds.has(event.kind)?{kind:event.kind}:{};
+     const input=safeToolInput(event);
      writer.write({type:'tool-input-available',toolCallId:event.id,toolName:event.name,input});
     }
     if(event.type==='tool-end')settleTool(event.id,event.ok===true,event.count);

@@ -22,7 +22,7 @@ export async function readMessagePage(player,game,{before=null,after=null}={},sq
  if(before!==null&&after!==null)throw Object.assign(Error('Use only one message cursor'),{status:400});
  const forward=after!==null,anchor=forward?after:before,params=[player,game];
  const filter=anchor===null?'':(params.push(anchor),' AND id'+(forward?'>':'<')+'$3::bigint');
- const result=await sql('SELECT id,role,content,ui,live_sources FROM messages WHERE player_id=$1 AND game_id=$2'+filter+' ORDER BY id '+(forward?'ASC':'DESC')+' LIMIT '+(HISTORY_PAGE_SIZE+1),params);
+ const result=await sql('SELECT id,role,content,ui,live_sources,activity,jsonb_array_length(images) AS image_count FROM messages WHERE player_id=$1 AND game_id=$2'+filter+' ORDER BY id '+(forward?'ASC':'DESC')+' LIMIT '+(HISTORY_PAGE_SIZE+1),params);
  const hasMore=result.rows.length>HISTORY_PAGE_SIZE,rows=result.rows.slice(0,HISTORY_PAGE_SIZE);
  if(!forward)rows.reverse();
  return {gameId:game,messages:rows,nextBefore:!forward&&hasMore?String(rows[0].id):null,nextAfter:forward&&hasMore?String(rows.at(-1).id):null};
