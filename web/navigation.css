@@ -70,3 +70,52 @@
 .navigation-drawer{--bg-ink:#f1f2eb;--bg-soft:#a7aca5;--bg-line:#313730;--bg-accent:#c5fa72}
 
 .workspace-promote{margin-top:6px;border-top:1px solid var(--border)!important;color:var(--muted)}
+
+/* Desktop only. The mobile drawer always uses the full navigation. */
+.sidebar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sidebar-heading button { flex: none; color: var(--muted); }
+.sidebar-heading button:hover { color: var(--lime); background: var(--surface); }
+.workspace-sidebar.is-collapsed { flex-basis: 72px; }
+.is-collapsed .workspace-navigation {
+  padding: 18px 8px 14px;
+  gap: 14px;
+  scrollbar-width: thin;
+}
+.is-collapsed .sidebar-heading,
+.is-collapsed .workspace-section-title,
+.is-collapsed .account { justify-content: center; }
+.is-collapsed .workspace-section-title { margin: 0 0 6px; }
+.is-collapsed :is(.workspace-label,.workspace-current-game,.workspace-no-game,
+  .workspace-game-title,.workspace-game-check,.workspace-section-title > span,
+  .nav > span,.account > div,.account > .avatar) { display: none; }
+.is-collapsed .workspace-current { padding: 4px; }
+.is-collapsed .nav, .is-collapsed .workspace-games .game-nav {
+  justify-content: center;
+  padding: 5px 0;
+  min-height: 42px;
+}
+.is-collapsed .workspace-games .game-nav { margin: 3px 0; }
+.is-collapsed .game-nav.selected { box-shadow: inset 3px 0 var(--lime); }
+.is-collapsed .account button { min-width: 40px; min-height: 40px; }
+.sidebar-hint {
+  position: fixed;
+  z-index: 20;
+  left: 80px;
+  transform: translateY(-50%);
+  max-width: 22rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  padding: 7px 11px;
+  border: 1px solid #444a52;
+  border-radius: var(--radius-control);
+  background: #24282e;
+  color: #f1f3f4;
+  box-shadow: 0 4px 15px #0005;
+  font-size: 13px;
+  line-height: 1.4;
+}
