@@ -4,7 +4,7 @@ export function approvalRatio(item){
 }
 export function rankedContributions(items,{sort='ratio',status='pending',game='',kind='',search=''}={}){
  const needle=search.trim().toLowerCase();
- return items.filter(item=>(status==='all'||(status==='pending'?['pending','review'].includes(item.status):item.status===status))&&(!game||item.game_id===game)&&(!kind||item.kind===kind)&&(!needle||[item.summary,item.game_title,item.path,item.author].some(value=>String(value||'').toLowerCase().includes(needle)))).sort((a,b)=>{
+ return items.filter(item=>(status==='all'||(status==='active'?['queued','running','failed','pending','review'].includes(item.status):status==='pending'?['pending','review'].includes(item.status):item.status===status))&&(!game||item.game_id===game)&&(!kind||item.kind===kind)&&(!needle||[item.summary,item.game_title,item.path,item.author].some(value=>String(value||'').toLowerCase().includes(needle)))).sort((a,b)=>{
   if(sort==='ratio'){
    const ar=approvalRatio(a),br=approvalRatio(b);
    if(ar!==br)return (br??-1)-(ar??-1);
