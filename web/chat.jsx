@@ -109,12 +109,12 @@ const Composer=memo(function Composer({title,busy,error,onSend,onStop}){
   {notice&&<div className="error" role="alert">{notice}</div>}
   <form className="composer" onSubmit={submit} onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void attach(e.dataTransfer.files);}}}>
    {images.length>0&&<div className="composer-images">{images.map((url,i)=><div className="composer-image" key={i}><img src={url} alt={'Screenshot '+(i+1)}/><button type="button" aria-label={'Remove screenshot '+(i+1)} onClick={()=>setImages(old=>old.filter((_,j)=>j!==i))}><X size={13}/></button></div>)}</div>}
+   <textarea ref={input} rows={3} value={prompt} aria-label={'Ask about '+title}
+    aria-invalid={remaining<0} onChange={event=>setPrompt(event.target.value)}
+    placeholder={listening?'Listening…':busy?'Draft a follow-up…':'Ask a question…'} onKeyDown={handleKey} onPaste={e=>{const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();void attach(files);}}}/>
    <div className="composer-row">
     <input type="file" ref={picker} accept={IMAGE_TYPES.join(',')} multiple hidden onChange={e=>{void attach(e.target.files);e.target.value='';}}/>
     <button type="button" className="composer-icon" aria-label="Attach pictures" title="Attach pictures" disabled={processing||images.length>=MAX_CHAT_IMAGES} onClick={()=>picker.current?.click()}>{processing?<LoaderCircle size={19} className="spin"/>:<ImagePlus size={20}/>}</button>
-    <textarea ref={input} rows={1} value={prompt} aria-label={'Ask about '+title}
-     aria-invalid={remaining<0} onChange={event=>setPrompt(event.target.value)}
-     placeholder={listening?'Listening…':busy?'Draft a follow-up…':'Ask about '+title+'…'} onKeyDown={handleKey} onPaste={e=>{const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();void attach(files);}}}/>
     <button className={'composer-icon voice'+(listening?' listening':'')} type="button" aria-pressed={listening} aria-label={listening?'Stop dictation':'Start dictation'} title={!SpeechRecognition?'Dictation is not supported in this browser':listening?'Stop dictation':'Dictate message'} disabled={!SpeechRecognition} onClick={toggleVoice}>{listening?<MicOff size={19}/>:<Mic size={19}/>}</button>
     {busy?<button className="send stop-generation" type="button" onClick={onStop} aria-label="Stop generating" title="Stop generating (Esc)"><Square size={14} fill="currentColor"/></button>
      :<button className="send" type="submit" disabled={(!prompt.trim()&&!images.length)||remaining<0||processing||listening} aria-label="Send message" title="Send message (Ctrl/⌘ + Enter)"><ArrowUp size={21}/></button>}

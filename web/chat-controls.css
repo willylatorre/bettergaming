@@ -43,26 +43,18 @@
 @media (hover:hover) {
  .chat-jump:hover { border-color: var(--lime); }
 }
-.chat .composer textarea { max-height: min(180px, 28dvh); overflow-y: auto; }
-@supports (field-sizing: content) {
- .chat .composer textarea { field-sizing: content; }
+/* One input group with a full-width, three-line writing area and action row. */
+.chat .composer { padding:8px; border-radius:22px; }
+.chat .composer:focus-within { border-color:var(--lime); outline:none; }
+.chat .composer > textarea {
+ width:100%; min-width:0; min-height:84px; max-height:clamp(84px,28dvh,220px);
+ margin:0; padding:6px 8px; font-size:16px; line-height:1.5;
+ overflow-y:auto; border:0; box-shadow:none; outline:none; border-radius:0; background:transparent;
 }
-@media (max-width: 760px) {
- /* At least 16px avoids iOS focus zoom without disabling user zoom. */
- .chat .composer textarea { font-size: 16px; min-height: 48px; }
- .chat .send { min-width: 44px; min-height: 44px; }
-}
-
-/* One input group; global form and focus styles must not create nested borders. */
-.chat .composer { padding:6px; border-radius:22px; }
-.chat .composer:focus-within { border-color:var(--lime); }
-.chat .composer-row { display:flex; align-items:flex-end; gap:5px; min-width:0; }
+.chat .composer > textarea:focus,.chat .composer > textarea:focus-visible { border:0; box-shadow:none; outline:none; }
+.chat .composer-row { display:flex; align-items:center; gap:6px; min-width:0; margin-top:4px; }
 .chat .composer-row input[hidden] { display:none; }
-.chat .composer-row textarea {
- flex:1; width:0; min-width:0; min-height:40px; margin:0; padding:9px 5px;
- border:0; box-shadow:none; outline:none; border-radius:0; background:transparent;
-}
-.chat .composer-row textarea:focus,.chat .composer-row textarea:focus-visible { border:0; box-shadow:none; outline:none; }
+.chat .composer-row .voice { margin-left:auto; }
 .chat .composer .send { margin:0; }
 .composer-icon { flex:none; display:grid; place-items:center; width:40px; height:40px; color:var(--muted); border:0; border-radius:50%; background:transparent; padding:0; }
 .composer-icon:disabled { opacity:.45; }
@@ -90,7 +82,6 @@
 .research-state.done { color:var(--lime); }
 .research-state.error { color:#ffb6a8; }
 @media(max-width:760px) {
- .chat .composer-row textarea { min-height:44px; font-size:16px; }
  .composer-icon { width:44px; height:44px; }
- .chat .composer-row {gap:2px;}
+ .chat .composer .send { min-width:44px; min-height:44px; }
 }
