@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {Dialog,DialogBackdrop,DialogClose,DialogContent,DialogDescription,DialogTitle,DialogTrigger} from '@ui-sdk/react/dialog';
 import {BookOpen,History,Plus,Pencil,Trash2,UserRound,Sparkles} from 'lucide-react';
 import {api} from './api.mjs';
@@ -15,12 +15,58 @@ function MemoryItem({item,onEdit,onForget,busy,history=false}){
   <small>{item.source_message_id?'Chat message #'+item.source_message_id+' · ':''}{history?'Superseded '+dateLabel(item.updated_at):dateLabel(item.updated_at||item.created_at)}</small>
  </article>;
 }
+// A revision change invalidates both lists; a page from an old revision
+// must never resurrect a forgotten item or hide a newly superseded one.
+function useMemoryPages(request,base,status,revision,enabled=true){
+ const [state,setState]=useState({key:null,page:null,loading:false,error:''});
+ const generation=useRef(0),controller=useRef(null);
+ const key=base+':'+status+':'+revision;
+ async function fetchPage(previous=null){
+  controller.current?.abort();
+  const abort=new AbortController();controller.current=abort;
+  const sequence=++generation.current;
+  setState({key,page:previous,loading:true,error:''});
+  const load=async prior=>{
+   const params=new URLSearchParams({status});
+   if(prior){params.set('before',prior.nextBefore);params.set('revision',String(prior.memory_revision));}
+   return request(base+'/items?'+params,undefined,{signal:abort.signal});
+  };
+  try{
+   let page;
+   try{page=await load(previous);}
+   catch(e){if(e.status!==409||!previous)throw e;previous=null;page=await load(null);}
+   if(abort.signal.aborted||sequence!==generation.current)return;
+   if(base!=='/api/games/'+page.gameId+'/memory'||page.status!==status||BigInt(page.memory_revision)<BigInt(revision??0))throw Error('Memory changed; refresh the list.');
+   if(previous){
+    if(String(previous.memory_revision)!==String(page.memory_revision))throw Error('Memory changed; refresh the list.');
+    const seen=new Set(previous.items.map(item=>item.id));
+    page={...page,items:[...previous.items,...page.items.filter(item=>!seen.has(item.id))]};
+   }
+   setState({key,page,loading:false,error:''});
+  }catch(e){if(!abort.signal.aborted&&sequence===generation.current)setState({key,page:previous,loading:false,error:e.message});}
+ }
+ useEffect(()=>{
+  if(enabled)void fetchPage();
+  return()=>{generation.current++;controller.current?.abort();};
+ },[key,enabled,request]);
+ const value=state.key===key?state:{page:null,loading:enabled,error:''};
+ return {...value,more:()=>fetchPage(value.page),retry:()=>fetchPage()};
+}
 export function PlayerMemory({game,state,notify,onRefresh,request=api}){
- const [saved,setSaved]=useState(null),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[clearOpen,setClearOpen]=useState(false);
- const current=saved&&Number(saved.memory_revision)>=Number(state.memory_revision)?saved:state;
- const all=current.items||[],active=all.filter(i=>i.status==='active'),past=all.filter(i=>i.status==='superseded');
- const progress=active.filter(i=>i.kind==='progress');
+ const [saved,setSaved]=useState(null),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[clearOpen,setClearOpen]=useState(false),[historyOpen,setHistoryOpen]=useState(false);
+ const current=saved&&BigInt(saved.memory_revision)>=BigInt(state.memory_revision)?saved:state;
  const base='/api/games/'+game.id+'/memory';
+ const activeList=useMemoryPages(request,base,'active',current.memory_revision);
+ const historyList=useMemoryPages(request,base,'superseded',current.memory_revision,historyOpen);
+ const latestRevision=Math.max(Number(activeList.page?.memory_revision??0),Number(historyList.page?.memory_revision??0));
+ useEffect(()=>{if(latestRevision>Number(current.memory_revision??0))void onRefresh?.();},[latestRevision,current.memory_revision]);
+ const active=activeList.page?.items||[],past=historyList.page?.items||[];
+ const pinned=activeList.page?.progressItem;
+ const progress=pinned?[pinned,...active.filter(i=>i.kind==='progress'&&i.id!==pinned.id)]:active.filter(i=>i.kind==='progress');
+ const loaded=!!activeList.page;
+ function pager(list,label){
+  return <>{list.error&&<div className="error" role="alert">{list.error} <button className="secondary" onClick={list.retry}>Retry</button></div>}{list.loading&&<p className="muted" role="status">Loading memory…</p>}{list.page?.nextBefore&&<button className="secondary" type="button" disabled={list.loading||busy} onClick={list.more}>{label}</button>}</>;
+ }
  async function mutate(path,data,options,notice){
   setBusy(true);setError('');
   try{const value=await request(base+path,data,options);setSaved(value);setDraft(null);setClearOpen(false);notify?.(notice);void onRefresh?.();}
@@ -40,12 +86,13 @@ export function PlayerMemory({game,state,notify,onRefresh,request=api}){
    <label>Remember<textarea autoFocus rows={4} maxLength={12000} required value={draft.content} onChange={e=>setDraft({...draft,content:e.target.value})}/></label>
    <div className="actions"><button type="submit" className="primary" disabled={busy||!draft.content.trim()}>Save memory</button><button type="button" className="secondary" disabled={busy} onClick={()=>setDraft(null)}>Cancel</button></div>
   </form>}
-  <section className="memory-group"><div className="memory-group-heading"><h2><BookOpen size={18}/> Current progress</h2>{!progress.length&&<button className="secondary" disabled={busy} onClick={()=>setDraft(initialDraft('progress'))}><Plus size={15}/> Set progress</button>}</div>
-   {progress.length?progress.map(item=><MemoryItem key={item.id} {...itemProps(item)}/>):<div className="panel muted">{current.progress||'No progress recorded.'}</div>}
+  <section className="memory-group"><div className="memory-group-heading"><h2><BookOpen size={18}/> Current progress</h2>{loaded&&!progress.length&&<button className="secondary" disabled={busy} onClick={()=>setDraft(initialDraft('progress'))}><Plus size={15}/> Set progress</button>}</div>
+   {progress.length?progress.map(item=><MemoryItem key={item.id} {...itemProps(item)}/>):<div className="panel muted">{loaded?'No progress recorded.':current.progress||'Loading progress…'}</div>}
   </section>
-  {!active.length&&<p className="muted memory-empty">Nothing remembered yet. Tell your companion what you have done, or add memory manually.</p>}
+  {loaded&&!active.length&&!progress.length&&<p className="muted memory-empty">Nothing remembered yet. Tell your companion what you have done, or add memory manually.</p>}
   {Object.entries(kinds).filter(([key])=>key!=='progress').map(([key,title])=>{const entries=active.filter(i=>i.kind===key);return entries.length?<section className="memory-group" key={key}><div className="memory-group-heading"><h2>{title}</h2><span className="muted">{entries.length}</span></div>{entries.map(item=><MemoryItem key={item.id} {...itemProps(item)}/>)}</section>:null})}
-  {past.length>0&&<details className="memory-history"><summary><History size={16}/> History ({past.length} superseded)</summary>{[...past].reverse().map(item=><MemoryItem key={item.id} item={item} history/>)}</details>}
+  {pager(activeList,'Load more active memory')}
+  <details className="memory-history" onToggle={e=>setHistoryOpen(e.currentTarget.open)}><summary><History size={16}/> Memory history</summary>{past.map(item=><MemoryItem key={item.id} item={item} history/>)}{historyList.page&&!past.length&&<p className="muted">No superseded memory.</p>}{historyOpen&&pager(historyList,'Load older memory')}</details>
   <section className="panel memory-reset"><div><h2>Start fresh</h2><p className="muted">Clear active memory and progress for this game. Earlier conversation stays visible but is not used to personalize new replies.</p></div>
    <Dialog open={clearOpen} onOpenChange={value=>{if(!busy){setClearOpen(value);setError('')}}}>
     <DialogTrigger className="secondary" disabled={busy}><Trash2 size={16}/> Clear memory</DialogTrigger>

@@ -44,7 +44,7 @@ async function documentTransaction(fn){
 }
 export async function ensurePlayerGame(player,game){await query('INSERT INTO player_games(player_id,game_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[player,game]);}
 export async function memory(player,game){
- const read=async()=>(await query('SELECT memory,progress,memory_revision,memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2',[player,game])).rows[0];
+ const read=async()=>(await query('SELECT LEFT(memory,12000) AS memory,progress,memory_revision,memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2',[player,game])).rows[0];
  const existing=await read();if(existing)return existing;
  await ensurePlayerGame(player,game);return read();
 }

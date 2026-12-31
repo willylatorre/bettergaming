@@ -11,12 +11,15 @@ export const MEMORY_KINDS = ['progress', 'goal', 'preference', 'question_topic',
 export const MEMORY_OPERATIONS = ['ADD', 'UPDATE', 'SUPERSEDE', 'NOOP'];
 export const MAX_MEMORY_CONTENT = 12000;
 export const MAX_MEMORY_EVIDENCE = 1000;
+export const MEMORY_PAGE_SIZE = 20;
+const SUMMARY_ITEMS=24;
+const SUMMARY_CHARS=12000;
 
 const failure = (message, status = 400) => Object.assign(Error(message), { status });
 
 const numericId = z.union([
-  z.number().int().positive(),
-  z.string().trim().regex(/^\d+$/).transform(Number),
+  z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  z.string().trim().regex(/^[1-9]\d{0,18}$/),
 ]);
 
 const operationSchema = z.object({
@@ -60,10 +63,17 @@ export function evidenceTraceable(evidence, userMessage) {
 }
 
 export function renderMemorySummary(items) {
-  return items
-    .filter(item => item.status === 'active')
-    .map(item => `- [${item.kind}] ${String(item.content).trim()}`)
-    .join('\n');
+  let out='';
+  for(const item of items){
+    if(item.status!=='active')continue;
+    const line=(out?'\n':'')+`- [${item.kind}] ${String(item.content).trim()}`;
+    if(out.length+line.length>SUMMARY_CHARS){
+      if(!out)out=line.slice(0,SUMMARY_CHARS-1).replace(/[\uD800-\uDBFF]$/,'')+'…';
+      continue;
+    }
+    out+=line;
+  }
+  return out;
 }
 
 export function currentProgress(items, fallback = '') {
@@ -117,6 +127,7 @@ export function planMemoryOperations({ operations = [], items = [], userMessage,
       if (!targetId) throw failure('Memory operation requires a target item.');
       const target = active.get(targetId);
       if (!target || superseded.has(targetId)) throw failure('Memory target item is not active.');
+      if(target.kind==='progress'&&kind!=='progress')throw failure('Progress items require progress operations.');
       if (target.edited_by === 'user') throw failure('User-edited memory cannot be overwritten by extraction.');
       return target;
     };
@@ -129,8 +140,8 @@ export function planMemoryOperations({ operations = [], items = [], userMessage,
         if (target.kind !== 'progress') throw failure('Progress operations must target a progress item.');
       }
       const existingProgress = [...active.values()].find(item => item.kind === 'progress' && !superseded.has(item.id) && item.id !== target?.id);
+      if(existingProgress?.edited_by==='user')throw failure('User-edited progress cannot be overwritten by extraction.');
       if (!target && existingProgress) {
-        if (existingProgress.edited_by === 'user') throw failure('User-edited progress cannot be overwritten by extraction.');
         target = existingProgress;
       }
       if (target) {
@@ -159,25 +170,22 @@ export function planMemoryOperations({ operations = [], items = [], userMessage,
 }
 
 async function lockPlayerGame(sql, playerId, gameId) {
-  const row = (await sql('SELECT memory,progress,memory_revision,memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2 FOR UPDATE', [playerId, gameId])).rows[0];
+  const row = (await sql('SELECT LEFT(memory,12000) AS memory,progress,memory_revision,memory_reset_message_id FROM player_games WHERE player_id=$1 AND game_id=$2 FOR UPDATE', [playerId, gameId])).rows[0];
   if (!row) throw failure('Game not found', 404);
   return row;
 }
 
-async function activeItems(sql, playerId, gameId) {
-  return (await sql("SELECT * FROM memory_items WHERE player_id=$1 AND game_id=$2 AND status='active' ORDER BY created_at,id", [playerId, gameId])).rows;
+// The full history is stored, but no summary or mutation loads it.
+const ITEM_FIELDS="id,kind,content,status,source_message_id::text AS source_message_id,evidence,edited_by,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at,updated_at,superseded_by";
+async function progressItem(sql,playerId,gameId){
+  return (await sql(`SELECT ${ITEM_FIELDS} FROM memory_items WHERE player_id=$1 AND game_id=$2 AND status='active' AND kind='progress' ORDER BY (edited_by='user') DESC,memory_items.created_at DESC,id DESC LIMIT 1`,[playerId,gameId])).rows[0];
 }
-
-async function allItems(sql, playerId, gameId) {
-  return (await sql('SELECT * FROM memory_items WHERE player_id=$1 AND game_id=$2 ORDER BY created_at,id', [playerId, gameId])).rows;
-}
-
 async function commitSummary(sql, playerId, gameId) {
-  const items = await allItems(sql, playerId, gameId);
-  const memory = renderMemorySummary(items);
-  const progress = currentProgress(items, '');
-  const updated = await sql('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4 RETURNING memory,progress,memory_revision,memory_reset_message_id', [memory, progress, playerId, gameId]);
-  return { ...updated.rows[0], items };
+  const progress=await progressItem(sql,playerId,gameId);
+  const {rows}=await sql("SELECT kind,content,status FROM memory_items WHERE player_id=$1 AND game_id=$2 AND status='active' AND kind<>'progress' ORDER BY (edited_by='user') DESC,updated_at DESC,id LIMIT "+SUMMARY_ITEMS,[playerId,gameId]);
+  const memory=renderMemorySummary(progress?[progress,...rows]:rows);
+  const updated = await sql('UPDATE player_games SET memory=$1,progress=$2,memory_revision=memory_revision+1 WHERE player_id=$3 AND game_id=$4 RETURNING memory,progress,memory_revision,memory_reset_message_id', [memory,progress?.content||'',playerId,gameId]);
+  return updated.rows[0];
 }
 
 async function insertItem(sql, playerId, gameId, item, editedBy) {
@@ -210,8 +218,35 @@ async function applyActions(sql, playerId, gameId, actions, editedBy) {
   }
 }
 
-export async function listMemoryItems(playerId, gameId, sql = query) {
-  return (await sql('SELECT * FROM memory_items WHERE player_id=$1 AND game_id=$2 ORDER BY created_at,id', [playerId, gameId])).rows;
+// Immutable creation timestamp + UUID avoids lossy JS Date conversion and
+// unstable pagination when records share a timestamp. Revision stamps protect
+// clients from mixing pages across edits, supersedes or clears.
+function encodeCursor(item){return Buffer.from(item.created_at+'|'+item.id).toString('base64url');}
+function decodeCursor(value){
+ if(value===null||value===undefined)return null;
+ if(typeof value!=='string'||value.length>120||!/^[A-Za-z0-9_-]+$/.test(value))throw failure('Invalid memory cursor');
+ const parts=Buffer.from(value,'base64url').toString().split('|'),[timestamp,id]=parts;
+ if(parts.length!==2||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(timestamp)||!z.uuid().safeParse(id).success)throw failure('Invalid memory cursor');
+ const date=new Date(timestamp);
+ if(!Number.isFinite(+date)||date.toISOString().slice(0,19)!==timestamp.slice(0,19))throw failure('Invalid memory cursor');
+ return parts;
+}
+export async function listMemoryItems(playerId,gameId,{status='active',before=null,revision=null}={},sql=query){
+ if(!['active','superseded'].includes(status))throw failure('Invalid memory status');
+ if(revision!==null&&(!/^\d{1,10}$/.test(revision)||Number(revision)>2147483647))throw failure('Invalid memory revision');
+ const cursor=decodeCursor(before),params=[playerId,gameId,status];
+ const filter=cursor?(params.push(...cursor),' AND (created_at,id)<($4::timestamptz,$5::uuid)'):'';
+ const {rows:[row]}=await sql(`SELECT pg.memory_revision,
+  COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.created_at DESC,p.id DESC) FROM (
+   SELECT ${ITEM_FIELDS} FROM memory_items WHERE player_id=$1 AND game_id=$2 AND status=$3${filter}
+   ORDER BY memory_items.created_at DESC,id DESC LIMIT ${MEMORY_PAGE_SIZE+1}
+  ) p),'[]'::jsonb) AS items,
+  ${status==='active'?`(SELECT to_jsonb(p) FROM (SELECT ${ITEM_FIELDS} FROM memory_items WHERE player_id=$1 AND game_id=$2 AND status='active' AND kind='progress' ORDER BY (edited_by='user') DESC,memory_items.created_at DESC,id DESC LIMIT 1) p)`:'NULL'} AS "progressItem"
+  FROM player_games pg WHERE pg.player_id=$1 AND pg.game_id=$2`,params);
+ if(!row)throw failure('Game not found',404);
+ if(revision!==null&&String(row.memory_revision)!==String(revision))throw failure('Memory changed; refresh the list.',409);
+ const items=row.items.slice(0,MEMORY_PAGE_SIZE);
+ return {gameId:gameId,status,memory_revision:row.memory_revision,items,progressItem:row.progressItem,nextBefore:row.items.length>MEMORY_PAGE_SIZE?encodeCursor(items.at(-1)):null};
 }
 
 // A single statement uses one MVCC snapshot after the user message commit.
@@ -235,16 +270,27 @@ export async function loadChatContext(playerId,gameId,question,sql=query,limits=
  const ranked=await hybridMemory({playerId,gameId,question,progress:row.progress,lexical:row.items,sql,limits});
  return {history:row.history.map(({role,content,ui})=>({role,content:answerContext(content,ui)})),mem:boundMemoryContext(buildMemoryContext(ranked),limits),hubs};
 }
-export async function listActiveMemoryItems(playerId,gameId,sql=query){return activeItems(sql,playerId,gameId);}
+export async function extractionMemory(playerId,gameId,question,progress,sql=query,limits=memoryRetrievalLimits()){
+ const {rows}=await sql(`WITH ${MEMORY_CANDIDATES_SQL}
+  SELECT id,kind,content,edited_by,status FROM candidates
+  ORDER BY tier,relevance DESC,updated_at DESC,id LIMIT $4`,[playerId,gameId,memorySearchQuery(question),limits.maxItems,limits.recentItems]);
+ // Retain only IDs actually exposed to extraction; no hidden ID can be targeted.
+ return boundMemoryContext({progress:String(progress||'').slice(0,1000),items:rows.map(({id,kind,content,edited_by,status})=>({id,kind,content,edited_by,status}))},limits);
+}
 
 // The caller owns the transaction and locks the job attempt before this write.
-export async function applyMemoryExtraction(sql,{ playerId, gameId, expectedRevision, operations, userMessageId }) {
+export async function applyMemoryExtraction(sql,{ playerId, gameId, expectedRevision, operations, userMessageId, candidateIds=[] }) {
   const old = await lockPlayerGame(sql, playerId, gameId);
   const message = (await sql("SELECT id,content FROM messages WHERE id=$1 AND player_id=$2 AND game_id=$3 AND role='user'", [userMessageId, playerId, gameId])).rows[0];
   if (!message) throw failure('Source user message is missing or out of scope.');
   if (memoryWasReset(old.memory_reset_message_id,message.id))return {saved:false,noop:true,reset:true};
   if (expectedRevision !== undefined && expectedRevision !== null && Number(old.memory_revision) !== Number(expectedRevision)) throw failure('Memory changed during extraction; review or retry.',409);
-  const items = await activeItems(sql, playerId, gameId);
+  const allowed=new Set(candidateIds);
+  const targets=[...new Set(operations.map(op=>op.targetId||op.target_id).filter(Boolean))];
+  if(targets.some(id=>!allowed.has(id)))throw failure('Memory target was not supplied to extraction.');
+  const progress=await progressItem(sql,playerId,gameId);
+  const items=targets.length?(await sql(`SELECT ${ITEM_FIELDS} FROM memory_items WHERE player_id=$1 AND game_id=$2 AND status='active' AND id=ANY($3::uuid[])`,[playerId,gameId,targets])).rows:[];
+  if(progress&&!items.some(item=>item.id===progress.id))items.unshift(progress);
   const actions = planMemoryOperations({ operations, items, userMessage: message.content, sourceMessageId: message.id });
   if (!actions.length)return { saved: false, noop: true };
   await applyActions(sql, playerId, gameId, actions, 'extractor');
@@ -263,7 +309,7 @@ export async function addManualMemoryItem(playerId, gameId, { kind, content, evi
     const old = await lockPlayerGame(sql, playerId, gameId);
     let actions;
     if (kind === 'progress') {
-      const existing = (await activeItems(sql, playerId, gameId)).find(item => item.kind === 'progress');
+      const existing = await progressItem(sql,playerId,gameId);
       actions = existing
         ? [{ type: 'supersede', target_id: existing.id, kind, content: value, evidence: quote }]
         : [{ type: 'insert', kind, content: value, evidence: quote }];
@@ -294,7 +340,7 @@ export async function editManualMemoryItem(playerId, gameId, itemId, { kind, con
     await client.query('BEGIN');
     const sql = client.query.bind(client);
     const old = await lockPlayerGame(sql, playerId, gameId);
-    const target = (await sql("SELECT * FROM memory_items WHERE id=$1 AND player_id=$2 AND game_id=$3 AND status='active' FOR UPDATE", [itemId, playerId, gameId])).rows[0];
+    const target = (await sql("SELECT evidence,source_message_id FROM memory_items WHERE id=$1 AND player_id=$2 AND game_id=$3 AND status='active' FOR UPDATE", [itemId, playerId, gameId])).rows[0];
     if (!target) throw failure('Memory item not found', 404);
     const newId = await insertItem(sql, playerId, gameId, { kind, content: value, evidence: target.evidence, source_message_id: target.source_message_id }, 'user');
     await sql("UPDATE memory_items SET status='superseded',superseded_by=$1,updated_at=now() WHERE id=$2 AND player_id=$3 AND game_id=$4", [newId, itemId, playerId, gameId]);
@@ -335,18 +381,17 @@ export async function saveLegacyMemory(playerId, gameId, { progress, memory }) {
     await client.query('BEGIN');
     const sql = client.query.bind(client);
     const old = await lockPlayerGame(sql, playerId, gameId);
-    const currentItems = await activeItems(sql, playerId, gameId);
-    let currentMemory = renderMemorySummary(await allItems(sql, playerId, gameId));
+    const currentMemory=old.memory;
     if (typeof progress === 'string' && progress.trim() !== old.progress) {
       const value = progress.trim();
-      const existing = currentItems.find(item => item.kind === 'progress');
+      const existing = await progressItem(sql,playerId,gameId);
       if (existing) {
         await sql("UPDATE memory_items SET status='superseded',updated_at=now() WHERE id=$1 AND player_id=$2 AND game_id=$3 AND status='active'", [existing.id, playerId, gameId]);
       }
       if (value) await insertItem(sql, playerId, gameId, { kind: 'progress', content: value }, 'user');
     }
     if (typeof memory === 'string' && memory.trim() !== currentMemory.trim()) {
-      const existing = currentItems.find(item => item.kind === 'decision' && item.edited_by === 'user');
+      const existing = (await sql("SELECT id FROM memory_items WHERE player_id=$1 AND game_id=$2 AND status='active' AND kind='decision' AND edited_by='user' ORDER BY created_at DESC,id DESC LIMIT 1",[playerId,gameId])).rows[0];
       if (existing) await sql("UPDATE memory_items SET status='superseded',updated_at=now() WHERE id=$1 AND player_id=$2 AND game_id=$3 AND status='active'", [existing.id, playerId, gameId]);
       if (memory.trim()) await insertItem(sql, playerId, gameId, { kind: 'decision', content: memory.trim() }, 'user');
     }

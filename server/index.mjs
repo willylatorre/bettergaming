@@ -178,7 +178,10 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  const memoryItemsRoute=path.match(/^\/api\/games\/([a-z0-9-]+)\/memory\/items(?:\/([a-f0-9-]{36}))?$/);
  if(memoryItemsRoute){
   const game=gameIdSchema.parse(memoryItemsRoute[1]),itemId=memoryItemsRoute[2],gameRecord=await getVisibleGameWithMembership(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});if(!gameRecord.in_library)await ensurePlayerGame(p.id,game);
-  if(!itemId&&method==='GET')return json(res,200,await listMemoryItems(p.id,game));
+  if(!itemId&&method==='GET'){
+   const params=new URL(req.url,'http://localhost').searchParams;
+   return json(res,200,await listMemoryItems(p.id,game,{status:params.get('status')??'active',before:params.get('before'),revision:params.get('revision')}));
+  }
   if(!itemId&&method==='POST'){
    const input=z.object({kind:z.enum(MEMORY_KINDS),content:z.string().trim().min(1).max(MAX_MEMORY_CONTENT),evidence:z.string().trim().max(MAX_MEMORY_EVIDENCE).optional()}).parse(await body(req));
    return json(res,201,await addManualMemoryItem(p.id,game,input));

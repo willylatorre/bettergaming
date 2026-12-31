@@ -1,6 +1,5 @@
 import {query,memory} from './store.mjs';
 import {gameFields,visibleGames} from './community.mjs';
-import {listMemoryItems} from './memory-items.mjs';
 import {getSourceStatus} from './chat-outbox.mjs';
 
 export const HISTORY_PAGE_SIZE=25;
@@ -30,8 +29,8 @@ export async function readMessagePage(player,game,{before=null,after=null}={},sq
 }
 export async function readWorkspaceMemory(player,game){
  // memory() ensures membership for an authorized local/pending game.
- const [summary,items]=await Promise.all([memory(player,game),listMemoryItems(player,game)]);
- return {gameId:game,...summary,items};
+ const summary=await memory(player,game);
+ return {gameId:game,...summary};
 }
 export async function readWorkspaceState(player,game,record){
  const [summary,history,sources]=await Promise.all([readWorkspaceMemory(player,game),readMessagePage(player,game),getSourceStatus(player,game,record)]);
