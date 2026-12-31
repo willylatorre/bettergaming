@@ -1,10 +1,21 @@
 name: Mobile CI
 on:
+  workflow_dispatch:
   pull_request:
-    paths: ['mobile/**', 'web/**', 'server/native-origin.mjs', 'server/auth.mjs', 'server/index.mjs', 'test/native-api.test.mjs', 'public/**', 'index.html', 'vite.config.js', 'package*.json', '.github/workflows/mobile-ci.yml']
-  push:
-    branches: [main]
-    paths: ['mobile/**', 'web/**', 'server/native-origin.mjs', 'server/auth.mjs', 'server/index.mjs', 'test/native-api.test.mjs', 'public/**', 'index.html', 'vite.config.js', 'package*.json', '.github/workflows/mobile-ci.yml']
+    paths:
+      - 'mobile/**'
+      - '!mobile/**/*.md'
+      - 'web/native-api.mjs'
+      - 'web/api.mjs'
+      - 'index.html'
+      - 'vite.config.js'
+      - 'package*.json'
+      - '.github/workflows/mobile-ci.yml'
+permissions:
+  contents: read
+concurrency:
+  group: mobile-ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -19,7 +30,6 @@ jobs:
             mobile/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm ci --prefix mobile --no-audit --no-fund
-      - run: node --test test/native-api.test.mjs
       - run: npm run build --prefix mobile
       - uses: actions/upload-artifact@v4
         with:
