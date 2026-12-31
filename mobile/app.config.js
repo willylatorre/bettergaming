@@ -3,7 +3,7 @@ module.exports = () => {
   return {
     name: 'BetterGaming',
     slug: 'bettergaming',
-    version: '0.1.0',
+    version: '0.1.1',
     scheme: 'bettergaming',
     orientation: 'portrait',
     platforms: ['ios', 'android'],

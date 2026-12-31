@@ -14,8 +14,8 @@ export async function json<T>(path:string,options:Parameters<typeof request>[1]=
  if(!response.ok||data===null)throw new ApiError(response.status,data?.error||data?.message||'BetterGaming is temporarily unavailable.');
  return data as T;
 }
-export async function streamChat(game:string,token:string,message:string,signal:AbortSignal,update:(state:StreamView)=>void){
- const response=await request(playerGamePath(game)+'/chat',{token,body:{message},signal});
+export async function streamChat(game:string,token:string,message:string,requestId:string,signal:AbortSignal,update:(state:StreamView)=>void){
+ const response=await request(playerGamePath(game)+'/chat',{token,body:{message,requestId},signal});
  if(!response.ok){const data=response.headers.get('content-type')?.includes('application/json')?await response.json():null;throw new ApiError(response.status,data?.error||'Unable to send message.');}
  if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw new Error('Streaming response unavailable.');
  const reader=response.body.getReader(),decoder=new TextDecoder(),stream=new ChatStream(update);

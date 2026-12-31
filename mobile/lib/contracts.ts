@@ -4,8 +4,8 @@ export type GameDetail = {game:Game;documents:DocumentSummary[];hubs:{title:stri
 export type Guide = DocumentSummary & {markdown:string};
 export type Player = {email:string;username?:string;admin:boolean;mode:string};
 export type Entitlement = {plan:string;status:string;active:boolean;messageLimit:number|null;messagesUsed:number;features:{chat:boolean;studio:boolean;transcription:boolean}};
-export type Message = {id:number;role:'user'|'assistant';content:string};
-export type GameState = {messages:Message[];progress:string};
+export type Message = {id:string|number;role:'user'|'assistant';content:string};
+export type GameState = {gameId:string;messages:Message[];progress:string};
 export function apiOrigin(value?:string):string {
  const url=new URL(value||'https://bettergaming.dev');
  if(url.username||url.password||url.search||url.hash||url.pathname!=='/'||url.protocol!=='https:')throw new Error('API origin must be an HTTPS origin without a path.');
