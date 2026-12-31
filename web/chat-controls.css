@@ -1,0 +1,54 @@
+/* Chat controls load with the conversation, not the public landing page. */
+.chat-transcript {
+ display: flex;
+ flex: 1;
+ min-height: 0;
+ min-width: 0;
+ position: relative;
+}
+.chat-transcript > .chat-scroll {
+ min-height: 0;
+ min-width: 0;
+ overscroll-behavior-y: contain;
+}
+.chat-transcript > .chat-scroll:focus-visible {
+ outline: 2px solid var(--lime);
+ outline-offset: -2px;
+}
+.chat-jump-wrap {
+ position: absolute;
+ inset-inline: 0;
+ bottom: 12px;
+ display: flex;
+ justify-content: center;
+ pointer-events: none;
+ z-index: 1;
+}
+.chat-jump {
+ pointer-events: auto;
+ display: inline-flex;
+ align-items: center;
+ justify-content: center;
+ gap: var(--space-2, 8px);
+ min-height: 44px;
+ padding: 8px 15px;
+ border: 1px solid #58634c;
+ border-radius: 999px;
+ background: var(--surface);
+ color: var(--lime);
+ box-shadow: 0 4px 18px #0006;
+ font-size: 13px;
+ font-weight: 650;
+}
+@media (hover:hover) {
+ .chat-jump:hover { border-color: var(--lime); }
+}
+.chat .composer textarea { max-height: min(180px, 28dvh); overflow-y: auto; }
+@supports (field-sizing: content) {
+ .chat .composer textarea { field-sizing: content; }
+}
+@media (max-width: 760px) {
+ /* At least 16px avoids iOS focus zoom without disabling user zoom. */
+ .chat .composer textarea { font-size: 16px; min-height: 48px; }
+ .chat .send { min-width: 44px; min-height: 44px; }
+}

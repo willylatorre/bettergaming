@@ -1,6 +1,6 @@
 import {apiFetch} from './native-api.mjs';
 import React,{Activity,memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {Gamepad2,Sparkles,ArrowRight,LoaderCircle,Send,Square} from 'lucide-react';
+import {Gamepad2,Sparkles,ArrowRight,ArrowDown,LoaderCircle,Send,Square} from 'lucide-react';
 import {useChat} from '@ai-sdk/react';
 import {DefaultChatTransport} from 'ai';
 import {lazyView,ViewBoundary} from './lazy-view.jsx';
@@ -10,6 +10,7 @@ import {api} from './api.mjs';
 import {toChatMessages,chatMessageText} from './workspace.mjs';
 import {chatActivity} from './chat-activity.mjs';
 import {beginPerf,captureTrace,perfPaint,finishPerf} from './performance.mjs';
+import './chat-controls.css';
 
 const GameUI=React.lazy(()=>import('./game-ui.jsx').then(module=>({default:module.Generative})));
 const Generative=memo(function Generative({ui}){return ui?<React.Suspense fallback={null}><GameUI ui={ui}/></React.Suspense>:null;});
@@ -28,23 +29,30 @@ const MessageRow=memo(function MessageRow({role,text,ui,sources,saved,pendingSou
 const Composer=memo(function Composer({title,busy,error,onSend,onStop}){
  const [prompt,setPrompt]=useState(''),form=useRef(null);
  function submit(e){e.preventDefault();if(onSend(prompt))setPrompt('');}
- return <div className="composer-wrap">{error&&<div className="error">{error.message}</div>}<form ref={form} className="composer" onSubmit={submit}><textarea rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={'Ask about '+title+'…'} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();form.current.requestSubmit()}}}/><div className="composer-bottom"><span><Sparkles size={14}/> Game knowledge connected</span>{busy?<button className="send stop-generation" type="button" onClick={onStop} aria-label="Stop generating"><Square size={15} fill="currentColor"/></button>:<button className="send" type="submit" disabled={!prompt.trim()} aria-label="Send message"><Send size={18}/></button>}</div></form><small>Answers can be incomplete. Verify game-changing decisions with sources.</small></div>;
+ return <div className="composer-wrap">{error&&<div className="error" role="alert">{error.message}</div>}<form ref={form} className="composer" onSubmit={submit}><textarea rows={2} aria-label={'Message about '+title} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={'Ask about '+title+'…'} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();form.current.requestSubmit()}}}/><div className="composer-bottom"><span><Sparkles size={14}/> Game knowledge connected</span>{busy?<button className="send stop-generation" type="button" onClick={onStop} aria-label="Stop generating"><Square size={15} fill="currentColor"/></button>:<button className="send" type="submit" disabled={!prompt.trim()} aria-label="Send message"><Send size={18}/></button>}</div></form><small>Answers can be incomplete. Verify game-changing decisions with sources.</small></div>;
 });
 
 const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSources,canSave,onSave,onSend,busy,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
  const scroll=useRef(null),content=useRef(null),position=useRef(0),seenSend=useRef(sendVersion),prepend=useRef(null);
- const pin=()=>{const el=scroll.current;if(el)el.scrollTop=el.scrollHeight;};
+ const [detached,setDetached]=useState(()=>!follow.current);
+ const pin=()=>{const el=scroll.current;if(el){el.scrollTop=el.scrollHeight;position.current=el.scrollTop;}};
+ function jumpToLatest(){
+  prepend.current=null;follow.current=true;setDetached(false);pin();
+  // The control disappears once we resume following. Keep keyboard focus in the transcript.
+  scroll.current?.focus({preventScroll:true});
+ }
  // Activity restores layout effects when visible again. Never scroll an invisible
  // chat, and restore an earlier reading position when switching games.
  useLayoutEffect(()=>{
   const el=scroll.current;if(!el)return;
   if(follow.current)pin();else el.scrollTop=position.current;
   const observer=new ResizeObserver(()=>{if(follow.current)pin();});
-  if(content.current)observer.observe(content.current);
+  // Composer growth and keyboard/viewport changes also change the visible reading area.
+  observer.observe(el);if(content.current)observer.observe(content.current);
   return()=>observer.disconnect();
  },[follow]);
  useLayoutEffect(()=>{
-  if(seenSend.current!==sendVersion){seenSend.current=sendVersion;follow.current=true;}
+  if(seenSend.current!==sendVersion){seenSend.current=sendVersion;prepend.current=null;follow.current=true;setDetached(false);}
   const anchor=prepend.current,el=scroll.current;
   if(anchor&&el&&messages[0]?.id!==anchor.first&&messages.some(m=>m.id===anchor.first)){
    el.scrollTop=anchor.top+el.scrollHeight-anchor.height;position.current=el.scrollTop;prepend.current=null;
@@ -52,20 +60,24 @@ const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSou
  },[messages,busy,sendVersion,follow]);
  async function loadOlder(){
   const el=scroll.current;if(!el)return;
-  follow.current=false;
+  follow.current=false;setDetached(true);
   prepend.current={first:messages[0]?.id,top:el.scrollTop,height:el.scrollHeight};
-  if(!await onLoadOlder())prepend.current=null;
+  if(!await onLoadOlder()){
+   prepend.current=null;
+   if(el.clientHeight&&el.scrollHeight-el.clientHeight-el.scrollTop<=96){follow.current=true;setDetached(false);}
+  }
  }
  function onScroll(){
   const el=scroll.current;if(!el||!el.clientHeight)return;
   position.current=el.scrollTop;
-  follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<=96;
+  const next=el.scrollHeight-el.clientHeight-el.scrollTop<=96;
+  if(next!==follow.current){follow.current=next;setDetached(!next);}
  }
- return <div ref={scroll} className="chat-scroll" onScroll={onScroll}><div ref={content}>{messages.length===0?<div className="welcome"><div className="game-emblem"><Gamepad2 size={40}/></div><div className="eyebrow">YOUR GAME COMPANION</div><h1>Ready to chat?</h1><p>Ask anything about {title}. I'll use the game knowledge and your progress to help you find the next move.</p><div className="suggestions">{SUGGESTIONS.map(s=><button key={s} onClick={()=>onSend(s)}>{s}<ArrowRight size={17}/></button>)}</div></div>:<div className="messages">{hasOlder&&<div className="actions" style={{justifyContent:'center'}}><button className="secondary" disabled={loadingOlder||busy} onClick={loadOlder}>{loadingOlder?'Loading…':'Load earlier messages'}</button></div>}{messages.map(m=>{
+ return <div className="chat-transcript"><div ref={scroll} className="chat-scroll" role="region" aria-label={title+' conversation'} tabIndex={0} onScroll={onScroll}><div ref={content}>{messages.length===0?<div className="welcome"><div className="game-emblem"><Gamepad2 size={40}/></div><div className="eyebrow">YOUR GAME COMPANION</div><h1>Ready to chat?</h1><p>Ask anything about {title}. I'll use the game knowledge and your progress to help you find the next move.</p><div className="suggestions">{SUGGESTIONS.map(s=><button key={s} onClick={()=>onSend(s)}>{s}<ArrowRight size={17}/></button>)}</div></div>:<div className="messages">{hasOlder&&<div className="actions" style={{justifyContent:'center'}}><button className="secondary" disabled={loadingOlder||busy} onClick={loadOlder}>{loadingOlder?'Loading…':'Load earlier messages'}</button></div>}{messages.map(m=>{
   const sources=m.parts.find(p=>p.type==='data-sources')?.data,text=chatMessageText(m),ui=m.parts.find(p=>p.type==='data-ui')?.data;
   if(m.role==='assistant'&&!text.trim()&&!ui&&!sources?.length)return null;
   return <MessageRow key={m.id} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave}/>;
- })}{busy&&<div className="activity" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" aria-hidden="true"/>{chatActivity(messages.at(-1))}</div>}</div>}</div></div>;
+ })}{busy&&<div className="activity" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" aria-hidden="true"/>{chatActivity(messages.at(-1))}</div>}</div>}</div></div>{detached&&messages.length>0&&<div className="chat-jump-wrap"><button type="button" className="chat-jump" onClick={jumpToLatest}><ArrowDown size={16} aria-hidden="true"/>Jump to latest</button></div>}</div>;
 });
 
 export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,sessionEpoch,notify,canSave,visible,onVisibleReady}){
