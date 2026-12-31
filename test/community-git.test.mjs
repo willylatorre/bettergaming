@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {execFile} from 'node:child_process';
 import {loadSnapshot,contentHash,parseGameManifest,syncGameManifest,syncCommunityGit,communityGitRepo} from '../server/community-git.mjs';
+import {publicationGameManifest} from '../server/community.mjs';
 import {publishApproved} from '../server/community-publication.mjs';
 const exec=promisify(execFile);
 test('local Git snapshot preserves exact Markdown, independent revision history, and section indexing',async()=>{
@@ -45,13 +46,28 @@ test('approved publication creates one exact public PR, resumes after merge and 
 // Metadata moved to Git without deleting local/private data or reviving removed hubs.
 test('public manifest defaults validate URLs and seed only visible community games without replacing user metadata',async()=>{
  const game=parseGameManifest('demo',{title:'Demo',genre:'RPG',description:'Fixture',logo:'https://example.org/logo.png',knowledgeHubs:[{title:'Wiki',url:'https://example.org/wiki'}]});
- assert.equal(game.logo,'https://example.org/logo.png');assert.deepEqual(game.knowledgeHubs,[{title:'Wiki',url:'https://example.org/wiki'}]);
+ assert.equal(game.releaseDate,undefined);assert.equal(game.logo,'https://example.org/logo.png');assert.deepEqual(game.knowledgeHubs,[{title:'Wiki',url:'https://example.org/wiki'}]);
  assert.throws(()=>parseGameManifest('demo',{...game,logo:'file:///private'}),/Invalid public game logo/);
  assert.throws(()=>parseGameManifest('demo',{...game,knowledgeHubs:[{title:'Private',url:'https://user:password@example.org/'}]}),/Invalid public KnowledgeHub/);
  const calls=[];await syncGameManifest(async(sql,params)=>{calls.push({sql,params});return {rowCount:1};},game);
  assert.match(calls[0].sql,/games.scope='community' AND games.publication='published'/);assert.match(calls[0].sql,/WHEN games.logo LIKE 'data:image\/%' THEN games.logo ELSE EXCLUDED.logo/);
+ assert.equal(calls[0].params[5],null);assert.match(calls[0].sql,/release_date=COALESCE\(EXCLUDED.release_date,games.release_date\)/);
  assert.match(calls[1].sql,/NOT EXISTS\(SELECT 1 FROM knowledge_hub_removals/);assert.match(calls[1].sql,/ON CONFLICT DO NOTHING/);
  calls.length=0;await syncGameManifest(async(sql,params)=>{calls.push({sql,params});return {rowCount:0};},game);assert.equal(calls.length,1,'local game collision must not seed links');
+});
+
+test('approved public game date round-trips through the manifest and preserves omitted dates',async()=>{
+ const payload={title:'Demo',genre:'RPG',description:'Fixture',releaseDate:'2024-02-29',owner_id:'private',notes:'private notes'};
+ const markdown=JSON.stringify(publicationGameManifest(payload));
+ assert.deepEqual(JSON.parse(markdown),{title:'Demo',genre:'RPG',description:'Fixture',releaseDate:'2024-02-29'});
+ const game=parseGameManifest('demo',JSON.parse(markdown));
+ assert.equal(game.releaseDate,'2024-02-29');
+ assert.throws(()=>parseGameManifest('demo',{...JSON.parse(markdown),releaseDate:'2024-02-30'}));
+ assert.throws(()=>parseGameManifest('demo',{...JSON.parse(markdown),releaseDate:'2024-2-9'}));
+ const calls=[];await syncGameManifest(async(sql,params)=>{calls.push({sql,params});return {rowCount:1};},game);
+ assert.equal(calls[0].params[5],'2024-02-29');
+ assert.match(calls[0].sql,/release_date=COALESCE\(EXCLUDED.release_date,games.release_date\)/);
+ assert.deepEqual(publicationGameManifest({...payload,releaseDate:undefined}),{title:'Demo',genre:'RPG',description:'Fixture'});
 });
 
 test('approved bookmark uses the same exact-file public PR and conflict protections',async()=>{

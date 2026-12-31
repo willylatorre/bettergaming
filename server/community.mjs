@@ -14,6 +14,7 @@ import {measureQuery} from './performance.mjs';
 export const visibleGames="(g.scope='community' AND g.publication='published' OR g.owner_id=$1 AND g.publication IN ('published','pending'))";
 export const publicGames="g.scope='community' AND g.publication='published'";
 export const gameFields='g.id,g.title,g.genre,g.description,g.scope,g.publication,g.logo,g.release_date::text AS release_date';
+export function publicationGameManifest(payload){return {title:payload.title,genre:payload.genre,description:payload.description,...(payload.releaseDate?{releaseDate:payload.releaseDate}:{})};}
 export function visibleTo(game,player){return game?.publication==='published'&&game.scope==='community'||!!player&&game?.owner_id===player&&['published','pending'].includes(game.publication);}
 export function needsReview(game){return game.scope==='community';}
 export const logoSchema=z.string().max(450000).refine(s=>!s||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(s),'Upload a PNG, JPEG or WebP logo.');
@@ -162,7 +163,7 @@ export async function reviewContribution(id,reviewer,action,{licenseVerified=fal
     }
     await mergeDocument(sql,job,job.result,reviewer,licenseVerified?'CC-BY-SA-4.0':null);
    }
-   else if(job.kind==='game'&&communityGitEnabled())return requestPublication(sql,{id,kind:'game',game:job.game_id,path:'game.json',markdown:JSON.stringify({title:job.payload.title,genre:job.payload.genre,description:job.payload.description},null,2)+'\n',before:null,reviewer});
+   else if(job.kind==='game'&&communityGitEnabled())return requestPublication(sql,{id,kind:'game',game:job.game_id,path:'game.json',markdown:JSON.stringify(publicationGameManifest(job.payload),null,2)+'\n',before:null,reviewer});
    else if(job.kind==='game')await sql("UPDATE games SET publication='published',owner_id=NULL WHERE id=$1 AND publication='pending'",[job.game_id]);
    else if(communityGitEnabled()&&['hub','source'].includes(job.kind)){
     await sql('SELECT id FROM games WHERE id=$1 FOR UPDATE',[job.game_id]);
