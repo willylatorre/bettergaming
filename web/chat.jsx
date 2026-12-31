@@ -5,6 +5,7 @@ import {useChat} from '@ai-sdk/react';
 import {DefaultChatTransport} from 'ai';
 import {lazyView,ViewBoundary} from './lazy-view.jsx';
 import {Mark} from './mark.jsx';
+import {ChatWelcome} from './chat-welcome.jsx';
 import {LiveSources} from './live-sources.jsx';
 import {api} from './api.mjs';
 import {toChatMessages,chatMessageText} from './workspace.mjs';
@@ -17,7 +18,6 @@ const Generative=memo(function Generative({ui}){return ui?<React.Suspense fallba
 const Markdown=lazyView(()=>import('./markdown.jsx'),'Markdown');
 const MessageMarkdown=memo(function MessageMarkdown({children}){return <ViewBoundary fallback={<p style={{whiteSpace:'pre-wrap'}}>{children}</p>}><React.Suspense fallback={<p style={{whiteSpace:'pre-wrap'}}>{children}</p>}><Markdown>{children}</Markdown></React.Suspense></ViewBoundary>});
 const EMPTY_SET=new Set();
-const SUGGESTIONS=['What should I prioritize at my current chapter?','Help me optimize my party and leveling.','What useful items can I obtain now?','Explain the core combat mechanics.'];
 
 // The SDK replaces only the active message while streaming. Completed rows
 // keep stable text and UI props, even if source state changes.
@@ -76,7 +76,7 @@ const Composer=memo(function Composer({title,busy,error,onSend,onStop}){
  </div>;
 });
 
-const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSources,canSave,onSave,onSend,busy,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
+const Transcript=memo(function Transcript({title,scope,game,progress,messages,saved,pendingSources,canSave,onSave,onSend,busy,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
  const scroll=useRef(null),content=useRef(null),position=useRef(0),seenSend=useRef(sendVersion),prepend=useRef(null);
  const [detached,setDetached]=useState(()=>!follow.current);
  const pin=()=>{const el=scroll.current;if(el){el.scrollTop=el.scrollHeight;position.current=el.scrollTop;}};
@@ -117,7 +117,7 @@ const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSou
   const next=el.scrollHeight-el.clientHeight-el.scrollTop<=96;
   if(next!==follow.current){follow.current=next;setDetached(!next);}
  }
- return <div className="chat-transcript"><div ref={scroll} className="chat-scroll" role="region" aria-label={title+' conversation'} tabIndex={0} onScroll={onScroll}><div ref={content}>{messages.length===0?<div className="welcome"><div className="game-emblem"><Gamepad2 size={40}/></div><div className="eyebrow">YOUR GAME COMPANION</div><h1>Ready to chat?</h1><p>Ask anything about {title}. I'll use the game knowledge and your progress to help you find the next move.</p><div className="suggestions">{SUGGESTIONS.map(s=><button key={s} onClick={()=>onSend(s)}>{s}<ArrowRight size={17}/></button>)}</div></div>:<div className="messages">{hasOlder&&<div className="actions" style={{justifyContent:'center'}}><button className="secondary" disabled={loadingOlder||busy} onClick={loadOlder}>{loadingOlder?'Loading…':'Load earlier messages'}</button></div>}{messages.map(m=>{
+ return <div className="chat-transcript"><div ref={scroll} className="chat-scroll" role="region" aria-label={title+' conversation'} tabIndex={0} onScroll={onScroll}><div ref={content}>{messages.length===0?<ChatWelcome game={game} progress={progress} onSend={onSend} busy={busy}/>:<div className="messages">{hasOlder&&<div className="actions" style={{justifyContent:'center'}}><button className="secondary" disabled={loadingOlder||busy} onClick={loadOlder}>{loadingOlder?'Loading…':'Load earlier messages'}</button></div>}{messages.map(m=>{
   const sources=m.parts.find(p=>p.type==='data-sources')?.data,text=chatMessageText(m),ui=m.parts.find(p=>p.type==='data-ui')?.data;
   if(m.role==='assistant'&&!text.trim()&&!ui&&!sources?.length)return null;
   return <MessageRow key={m.id} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave}/>;
@@ -205,5 +205,5 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
  },[busy,clearError,sendMessage,notify]);
  // Keep the SDK controller subscribed outside Activity. Hidden presentation
  // trees preserve drafts and checklist state but don't run layout effects.
- return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} busy={busy} follow={follow} sendVersion={sendVersion} hasOlder={Boolean(state.nextBefore)} loadingOlder={loadingOlder} onLoadOlder={loadOlder}/><Composer title={game.title} busy={busy} error={error} onSend={send} onStop={stop}/></Activity></div>;
+ return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript game={game} progress={state.progress} title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} busy={busy} follow={follow} sendVersion={sendVersion} hasOlder={Boolean(state.nextBefore)} loadingOlder={loadingOlder} onLoadOlder={loadOlder}/><Composer title={game.title} busy={busy} error={error} onSend={send} onStop={stop}/></Activity></div>;
 });
