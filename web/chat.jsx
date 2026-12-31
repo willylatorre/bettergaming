@@ -13,6 +13,7 @@ import {toChatMessages,chatMessageText} from './workspace.mjs';
 import {chatActivity,activitySteps,activityLabel} from './chat-activity.mjs';
 import {MAX_CHAT_IMAGES,imageDataType,IMAGE_TYPES} from '../shared/chat-images.mjs';
 import {prepareChatImage} from './chat-images.mjs';
+import {createDictation,speechRecognition,canRecordVoice} from './chat-dictation.mjs';
 import {beginPerf,captureTrace,perfPaint,finishPerf} from './performance.mjs';
 import './chat-controls.css';
 
@@ -44,7 +45,9 @@ const MessageRow=memo(function MessageRow({message,title,gameId,text,role,ui,sou
 const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,recovery,onRetry,onDiscard}){
  const [prompt,setPrompt]=useState(''),[images,setImages]=useState([]),[processing,setProcessing]=useState(false),[notice,setNotice]=useState(''),[listening,setListening]=useState(false);
  const input=useRef(null),picker=useRef(null),recognition=useRef(null),imageWork=useRef(null);
- const SpeechRecognition=globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition;
+ const [voicePhase,setVoicePhase]=useState('idle'),[cloudVoice,setCloudVoice]=useState(()=>!speechRecognition());
+ const voiceSupported=!!speechRecognition()||canRecordVoice();
+ const voiceAction=voicePhase==='starting'||voicePhase==='stopping'||voicePhase==='transcribing'?'Cancel dictation':listening?'Stop dictation':cloudVoice?'Record with OpenRouter':'Start dictation';
  const limit=12000,remaining=limit-prompt.length;
  const resize=useCallback(()=>{
   if(CSS.supports('field-sizing','content'))return;
@@ -71,12 +74,14 @@ const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,re
  }
  function toggleVoice(){
   if(recognition.current){recognition.current.stop();return;}
-  if(!SpeechRecognition)return;
-  const speech=new SpeechRecognition();recognition.current=speech;speech.lang=navigator.language||'en-US';speech.continuous=false;speech.interimResults=false;
-  speech.onresult=event=>{if(recognition.current!==speech)return;let words='';for(let i=event.resultIndex;i<event.results.length;i++)if(event.results[i].isFinal)words+=event.results[i][0].transcript+' ';if(words.trim())setPrompt(old=>old+(old&&!/\s$/.test(old)?' ':'')+words.trim());};
-  speech.onerror=event=>{if(recognition.current===speech&&event.error!=='aborted')setNotice(event.error==='not-allowed'?'Microphone permission was denied. Allow it in your browser settings.':'Dictation unavailable. Try again.');};
-  speech.onend=()=>{if(recognition.current===speech){recognition.current=null;setListening(false);}};
-  try{setNotice('');speech.start();setListening(true);}catch{recognition.current=null;setListening(false);setNotice('Unable to start dictation.');}
+  if(!voiceSupported)return;
+  setNotice('');setListening(true);
+  const session=createDictation({
+   cloud:cloudVoice,onPhase:setVoicePhase,onFallback:()=>setCloudVoice(true),onNotice:setNotice,
+   onText:words=>setPrompt(old=>old+(old&&!/\s$/.test(old)?' ':'')+words),
+   onDone:()=>{if(recognition.current===session){recognition.current=null;setVoicePhase('idle');setListening(false);}}
+  });
+  recognition.current=session;session.start();
  }
  function submit(event){
   event.preventDefault();
@@ -84,7 +89,8 @@ const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,re
  }
  function handleKey(event){
   if(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229)return;
-  if(event.key==='Escape'&&busy&&!event.repeat){event.preventDefault();onStop();}
+  if(event.key==='Escape'&&recognition.current&&!event.repeat){event.preventDefault();recognition.current.cancel();}
+  else if(event.key==='Escape'&&busy&&!event.repeat){event.preventDefault();onStop();}
   else if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();if(!busy&&!blocked&&!event.repeat)event.currentTarget.form.requestSubmit();}
  }
  return <div className="composer-wrap">
@@ -93,19 +99,20 @@ const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,re
   {recovery&&<div className="composer-recovery" role="status"><div><strong>Message not confirmed</strong><span>{recovery.text}{recovery.images.length?' · '+recovery.images.length+' attached':''}</span></div><button className="secondary" type="button" disabled={busy} onClick={onRetry}>Retry</button><button className="secondary" type="button" disabled={busy} onClick={onDiscard}>Discard</button></div>}
   <form className="composer" onSubmit={submit} onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void attach(e.dataTransfer.files);}}}>
    {images.length>0&&<div className="composer-images">{images.map((url,i)=><div className="composer-image" key={i}><img src={url} alt={'Screenshot '+(i+1)}/><button type="button" aria-label={'Remove screenshot '+(i+1)} onClick={()=>setImages(old=>old.filter((_,j)=>j!==i))}><X size={13}/></button></div>)}</div>}
+   <textarea ref={input} rows={3} value={prompt} aria-label={'Ask about '+title}
+    aria-invalid={remaining<0} onChange={event=>setPrompt(event.target.value)}
+    placeholder={listening?'Dictating…':busy?'Draft a follow-up…':'Ask a question…'} onKeyDown={handleKey} onPaste={e=>{const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();void attach(files);}}}/>
    <div className="composer-row">
     <input type="file" ref={picker} accept={IMAGE_TYPES.join(',')} multiple hidden onChange={e=>{void attach(e.target.files);e.target.value='';}}/>
     <button type="button" className="composer-icon" aria-label="Attach pictures" title="Attach pictures" disabled={processing||images.length>=MAX_CHAT_IMAGES} onClick={()=>picker.current?.click()}>{processing?<LoaderCircle size={19} className="spin"/>:<ImagePlus size={20}/>}</button>
-    <textarea ref={input} rows={1} value={prompt} aria-label={'Ask about '+title}
-     aria-invalid={remaining<0} onChange={event=>setPrompt(event.target.value)}
-     placeholder={listening?'Listening…':busy?'Draft a follow-up…':'Ask about '+title+'…'} onKeyDown={handleKey} onPaste={e=>{const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();void attach(files);}}}/>
-    <button className={'composer-icon voice'+(listening?' listening':'')} type="button" aria-pressed={listening} aria-label={listening?'Stop dictation':'Start dictation'} title={!SpeechRecognition?'Dictation is not supported in this browser':listening?'Stop dictation':'Dictate message'} disabled={!SpeechRecognition} onClick={toggleVoice}>{listening?<MicOff size={19}/>:<Mic size={19}/>}</button>
+    <button className={'composer-icon voice'+(listening?' listening':'')} type="button" aria-pressed={listening} aria-label={voiceAction} title={!voiceSupported?'Dictation is not supported in this browser':voiceAction} disabled={!voiceSupported} onClick={toggleVoice}>{listening?<MicOff size={19}/>:<Mic size={19}/>}</button>
     {busy?<button className="send stop-generation" type="button" onClick={onStop} aria-label="Stop generating" title="Stop generating (Esc)"><Square size={14} fill="currentColor"/></button>
      :<button className="send" type="submit" disabled={(!prompt.trim()&&!images.length)||remaining<0||processing||listening||blocked} aria-label="Send message" title="Send message (Ctrl/⌘ + Enter)"><ArrowUp size={21}/></button>}
    </div>
   </form>
   {remaining<=500&&<div className={'composer-count'+(remaining<0?' invalid':'')} role="status">{remaining<0?'Remove '+(-remaining)+' characters':remaining+' left'}</div>}
-  {listening&&<div className="composer-voice-status" role="status">Listening · Tap the microphone to stop</div>}
+  {listening&&<div className="composer-voice-status" role="status">{({starting:'Starting microphone…',listening:'Listening…',recording:'Recording · OpenRouter fallback',stopping:'Finishing dictation…',transcribing:'Transcribing with OpenRouter…'})[voicePhase]} <button type="button" onClick={toggleVoice}>{voiceAction==='Stop dictation'?'Stop':'Cancel'}</button></div>}
+  {!listening&&cloudVoice&&voiceSupported&&<div className="composer-voice-status">Voice input uses OpenRouter transcription.</div>}
  </div>;
 });
 

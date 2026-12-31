@@ -16,7 +16,8 @@ import { resolve,extname,sep } from 'node:path';
 import { z } from 'zod';
 import { query,init,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
-import { config,chat,listModels } from './model.mjs';
+import { config,chat,listModels,transcribeVoice } from './model.mjs';
+import {MAX_VOICE_BYTES,voiceAudioType} from '../shared/chat-voice.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
 import {runBackground} from './background.mjs';
@@ -29,7 +30,7 @@ import {lookupGames} from './game-lookup.mjs';
 import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
-import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} from './transcription-limits.mjs';
+import {validateTranscriptionHeaders,reserveTranscription,reserveVoiceTranscription,releaseTranscription} from './transcription-limits.mjs';
 import {youtubeJobs} from './youtube-jobs.mjs';
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
@@ -115,6 +116,24 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});markPerf('authenticated');
  await enforceRate(method==='GET'?'accountRead':'accountWrite',p.id);
  const me=()=>{const c=config(p),hosted=deploymentMode()==='hosted';return {email:p.email,username:p.username,admin:p.admin,googleEnabled:!native&&googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing};};
+ if(path==='/api/voice/transcribe'&&method==='POST'){
+  if(!config(p).key)return json(res,503,{error:'Voice transcription is not configured on the server.'});
+  const type=voiceAudioType(req.headers['content-type']);
+  if(!type)return json(res,415,{error:'Unsupported recording format.'});
+  if(Number(req.headers['content-length'])>MAX_VOICE_BYTES)return json(res,413,{error:'Recording is too large.'});
+  await requireEntitlement(p,'transcription');
+  const reservation=await reserveVoiceTranscription(p.id);
+  const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
+  res.once('close',onClose);
+  try{
+   const chunks=[];let total=0;
+   for await(const chunk of req){total+=chunk.length;if(total>MAX_VOICE_BYTES)return json(res,413,{error:'Recording is too large.'});chunks.push(chunk);}
+   if(!total)return json(res,400,{error:'No audio was recorded.'});
+   if(abort.signal.aborted)return;
+   const text=await transcribeVoice(Buffer.concat(chunks),type,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(40000)])});
+   if(!abort.signal.aborted)return json(res,200,{text});
+  }finally{res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Voice transcription reservation cleanup failed'));}
+ }
  if(path==='/api/me'&&method==='GET')return json(res,200,me());
  if(path==='/api/workspace'&&method==='GET'){
   const requested=new URL(req.url,'http://localhost').searchParams.get('game')||'';

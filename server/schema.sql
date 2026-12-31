@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS transcription_requests (
  created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
+ALTER TABLE transcription_requests ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'source';
 CREATE INDEX IF NOT EXISTS transcription_player_created_idx ON transcription_requests(player_id,created_at);
 
 -- Explicit coverage of original community guide prose. Null indicates no

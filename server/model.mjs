@@ -1,4 +1,5 @@
 import {visionContent} from '../shared/chat-images.mjs';
+import {VOICE_AUDIO_TYPES} from '../shared/chat-voice.mjs';
 import {researchTopic} from '../shared/chat-activity.mjs';
 import {randomUUID} from 'node:crypto';
 import { OpenRouter } from '@openrouter/sdk';
@@ -71,6 +72,20 @@ function providerSort(){
 function safeRouterError(error){
  const code=Number(error?.statusCode??error?.status);
  return Error(Number.isInteger(code)&&code>=400&&code<=599?'OpenRouter request failed ('+code+'). Check the key and model.':'OpenRouter request did not complete. Check model availability and try again.');
+}
+// Voice recordings are only held for this call; never add them to chat history.
+export async function transcribeVoice(bytes,type,{signal}={}){
+ const router=routerFor(process.env.OPENROUTER_API_KEY);
+ try{
+  const result=await router.stt.createTranscriptionMultipart({requestBody:{
+   model:process.env.CHAT_VOICE_MODEL||'openai/whisper-large-v3-turbo',
+   file:{fileName:'dictation.'+VOICE_AUDIO_TYPES[type],content:new Blob([bytes],{type})},
+   responseFormat:'json'
+  }},{signal});
+  return result.text.trim().slice(0,12000);
+ }catch(error){
+  throw Object.assign(safeRouterError(error),{status:502});
+ }
 }
 export async function complete(c,messages,{maxCompletionTokens=3500}={}){
  try{
