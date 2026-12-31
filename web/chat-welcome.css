@@ -1,0 +1,13 @@
+.chat-welcome{width:min(680px,100%);margin:auto;padding:clamp(28px,6vh,64px) 24px;text-align:center}
+.chat-welcome>.game-logo{width:112px;height:76px;border-radius:14px;margin-bottom:20px}
+.chat-welcome h1{font-size:clamp(24px,4vw,34px);line-height:1.15;margin-bottom:20px;overflow-wrap:anywhere}
+.chat-welcome-intro{max-width:430px;margin:0 auto 28px;color:var(--muted)}
+.chat-welcome-progress{text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-panel);padding:16px 18px;margin-bottom:24px}
+.chat-welcome-progress>span{color:var(--muted);font-size:12px}
+.chat-welcome-progress p{margin:6px 0 0;max-height:140px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-welcome-questions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.chat-welcome-questions button{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:62px;text-align:left;padding:14px 16px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--surface);font-size:14px;line-height:1.4}
+.chat-welcome-questions svg{flex:none;color:var(--lime)}
+@media(hover:hover){.chat-welcome-questions button:enabled:hover{background:#252d23;border-color:#596d47}}
+@media(prefers-reduced-motion:no-preference){.chat-welcome-questions button{transition:background-color var(--feedback-duration),border-color var(--feedback-duration)}}
+@media(max-width:540px){.chat-welcome{padding:28px 16px}.chat-welcome-questions{grid-template-columns:1fr}.chat-welcome-questions button{min-height:52px}}
