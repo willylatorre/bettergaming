@@ -3,6 +3,7 @@ import {promisify} from 'node:util';
 import {mkdir,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {z} from 'zod';
 import {normalizeSource} from './live.mjs';
 import {parseLinks,linkRows} from './community-links.mjs';
 import {chunkMarkdown} from './document-sections.mjs';
@@ -59,15 +60,16 @@ export function parseGameManifest(id,raw){
  if(!raw||typeof raw.title!=='string'||typeof raw.genre!=='string'||typeof raw.description!=='string')throw Error('Invalid public game manifest');
  const logo=raw.logo===undefined||raw.logo===''?'':normalizeSource({url:raw.logo},'web')?.url;
  if(logo===undefined)throw Error('Invalid public game logo URL');
+ const releaseDate=raw.releaseDate===undefined?undefined:z.iso.date().parse(raw.releaseDate);
  const hubs=raw.knowledgeHubs??[];
  if(!Array.isArray(hubs)||hubs.length>1000)throw Error('Invalid KnowledgeHub starter links');
  const links=new Map();for(const hub of hubs){if(typeof hub?.title!=='string'||!hub.title.trim())throw Error('Invalid KnowledgeHub starter title');const link=normalizeSource(hub,'web');if(!link)throw Error('Invalid public KnowledgeHub URL');links.set(link.url,{url:link.url,title:link.title});}
- return {id,title:raw.title,genre:raw.genre,description:raw.description,logo,knowledgeHubs:[...links.values()]};
+ return {id,title:raw.title,genre:raw.genre,description:raw.description,logo,releaseDate,knowledgeHubs:[...links.values()]};
 }
 // Public URL defaults follow the manifest. Preserve uploaded image data,
 // never restore removed hubs, and never touch local games.
 export async function syncGameManifest(sql,game){
- const result=await sql("INSERT INTO games(id,title,genre,description,logo,scope,publication) VALUES($1,$2,$3,$4,$5,'community','published') ON CONFLICT(id) DO UPDATE SET title=EXCLUDED.title,genre=EXCLUDED.genre,description=EXCLUDED.description,logo=CASE WHEN games.logo LIKE 'data:image/%' THEN games.logo ELSE EXCLUDED.logo END WHERE games.scope='community' AND games.publication='published' RETURNING id",[game.id,game.title,game.genre,game.description,game.logo]);
+ const result=await sql("INSERT INTO games(id,title,genre,description,logo,release_date,scope,publication) VALUES($1,$2,$3,$4,$5,$6,'community','published') ON CONFLICT(id) DO UPDATE SET title=EXCLUDED.title,genre=EXCLUDED.genre,description=EXCLUDED.description,release_date=COALESCE(EXCLUDED.release_date,games.release_date),logo=CASE WHEN games.logo LIKE 'data:image/%' THEN games.logo ELSE EXCLUDED.logo END WHERE games.scope='community' AND games.publication='published' RETURNING id",[game.id,game.title,game.genre,game.description,game.logo,game.releaseDate??null]);
  if(!result.rowCount||!game.knowledgeHubs.length)return;
  const links=game.knowledgeHubs.map(link=>({...link,id:randomUUID()}));
  await sql(`INSERT INTO knowledge_hubs(id,game_id,url,title)
