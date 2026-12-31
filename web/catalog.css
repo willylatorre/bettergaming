@@ -96,3 +96,21 @@
 .catalog-card .catalog-actions{border-top:1px solid var(--bg-line);padding-top:14px;margin-top:14px}
 .catalog-card .catalog-actions>*{flex:1;white-space:normal}
 @media(max-width:500px){.catalog-controls{width:100%;justify-content:space-between;gap:8px}.catalog-sort{flex-wrap:wrap}.catalog-sort>span{display:none}.catalog-sort .search-select{width:150px}.catalog-cards{gap:16px}}
+
+/* Keep long guides readable and document navigation within reach. */
+.knowledge-reading-column{max-width:82ch}
+.knowledge-pane{scroll-margin-top:20px}
+.knowledge-document-toolbar{flex-wrap:wrap}
+.knowledge-toolbar-actions{max-width:100%}
+.knowledge-reading-column table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse}
+.knowledge-reading-column th,.knowledge-reading-column td{padding:10px 12px;border:1px solid var(--bg-line);text-align:left}
+.knowledge-reading-column th{background:#20251f}
+.knowledge-pagination{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:20px 22px;border-top:1px solid var(--bg-line)}
+.knowledge-pagination button{display:flex;align-items:center;gap:10px;min-width:0;text-align:left;white-space:normal;padding:14px}
+.knowledge-pagination button:nth-child(2){justify-content:flex-end;text-align:right}
+.knowledge-pagination button>span{min-width:0}
+.knowledge-pagination svg{flex-shrink:0}
+.knowledge-pagination small,.knowledge-pagination strong{display:block;overflow-wrap:anywhere}
+.knowledge-pagination small{font-size:11px;color:var(--bg-soft);margin-bottom:4px;font-weight:400}
+.knowledge-pagination strong{font-size:13px;line-height:1.4}
+@media(max-width:500px){.knowledge-pagination{gap:8px;padding:14px}.knowledge-pagination button{padding:10px;gap:5px}.knowledge-toolbar-actions button{white-space:normal}}
