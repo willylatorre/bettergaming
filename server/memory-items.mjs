@@ -253,7 +253,7 @@ export async function listMemoryItems(playerId,gameId,{status='active',before=nu
 // Project just the active context; never fetch superseded history for inference.
 export async function loadChatContext(playerId,gameId,question,sql=query,limits=memoryRetrievalLimits()){
  const {rows:[row]}=await sql(`WITH ${MEMORY_CANDIDATES_SQL} SELECT pg.progress,g.scope,g.publication,
-  COALESCE((SELECT jsonb_agg(jsonb_build_object('role',h.role,'content',h.content,'ui',h.ui) ORDER BY h.id)
+  COALESCE((SELECT jsonb_agg(jsonb_build_object('id',h.id::text,'role',h.role,'content',h.content,'ui',h.ui) ORDER BY h.id)
    FROM (SELECT id,role,content,CASE WHEN content='' THEN ui ELSE NULL END AS ui FROM messages
     WHERE player_id=$1 AND game_id=$2 AND id>pg.memory_reset_message_id ORDER BY id DESC LIMIT 20) h),'[]'::jsonb) AS history,
   COALESCE((SELECT jsonb_agg(jsonb_build_object('id',mi.id,'tier',mi.tier,'updated_at',mi.updated_at,'kind',mi.kind,'content',mi.content,'evidence',mi.evidence,'edited_by',mi.edited_by,'status',mi.status) ORDER BY mi.tier,mi.relevance DESC,mi.updated_at DESC,mi.id)
@@ -268,7 +268,7 @@ export async function loadChatContext(playerId,gameId,question,sql=query,limits=
  // falls back to the scoped SQL links from the context snapshot.
  const hubs=(gitLinksFor(gameId,row,'hub')??row.hubs).slice(0,10).map(({url,title})=>({url,title}));
  const ranked=await hybridMemory({playerId,gameId,question,progress:row.progress,lexical:row.items,sql,limits});
- return {history:row.history.map(({role,content,ui})=>({role,content:answerContext(content,ui)})),mem:boundMemoryContext(buildMemoryContext(ranked),limits),hubs};
+ return {history:row.history.map(({id,role,content,ui})=>({role,content:answerContext(content,ui),...(id?{id}:{})})),mem:boundMemoryContext(buildMemoryContext(ranked),limits),hubs};
 }
 export async function extractionMemory(playerId,gameId,question,progress,sql=query,limits=memoryRetrievalLimits()){
  const {rows}=await sql(`WITH ${MEMORY_CANDIDATES_SQL}

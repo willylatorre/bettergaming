@@ -58,7 +58,11 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs(status,created_at);
 CREATE INDEX IF NOT EXISTS messages_player_game_idx ON messages(player_id,game_id,id);
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS images jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- Screenshot bytes are deliberately ephemeral. Remove the old persisted
+-- payloads; message text, ids, activity and memory remain unchanged.
+ALTER TABLE messages DROP COLUMN IF EXISTS images;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS request_id uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS messages_request_idx ON messages(player_id,game_id,request_id) WHERE request_id IS NOT NULL;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS activity jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS live_sources jsonb NOT NULL DEFAULT '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS knowledge_sources (
