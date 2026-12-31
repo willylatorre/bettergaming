@@ -4,6 +4,7 @@ import {Gamepad2,ArrowUp,ArrowRight,ArrowDown,LoaderCircle,Square} from 'lucide-
 import {useChat} from '@ai-sdk/react';
 import {DefaultChatTransport} from 'ai';
 import {lazyView,ViewBoundary} from './lazy-view.jsx';
+import {MessageActions} from './message-actions.jsx';
 import {Mark} from './mark.jsx';
 import {ChatWelcome} from './chat-welcome.jsx';
 import {LiveSources} from './live-sources.jsx';
@@ -21,8 +22,8 @@ const EMPTY_SET=new Set();
 
 // The SDK replaces only the active message while streaming. Completed rows
 // keep stable text and UI props, even if source state changes.
-const MessageRow=memo(function MessageRow({role,text,ui,sources,saved,pendingSources,canSave,scope,onSave}){
- return <div className={'message '+role}>{role==='assistant'&&<div className="assistant-avatar" aria-label="BetterGaming"><Mark/></div>}<div className="message-body">{text.trim()&&<MessageMarkdown>{text}</MessageMarkdown>}<Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}</div></div>;
+const MessageRow=memo(function MessageRow({role,text,ui,sources,saved,pendingSources,canSave,scope,onSave,busy,onSend}){
+ return <div className={'message '+role}>{role==='assistant'&&<div className="assistant-avatar" aria-label="BetterGaming"><Mark/></div>}<div className="message-body">{text.trim()&&<MessageMarkdown>{text}</MessageMarkdown>}<Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}{text.trim()&&<MessageActions text={text} role={role} busy={busy} onSend={onSend}/>}</div></div>;
 });
 
 // Only the composer subscribes to the draft. Typing cannot render the transcript.
@@ -120,7 +121,7 @@ const Transcript=memo(function Transcript({title,scope,game,progress,messages,sa
  return <div className="chat-transcript"><div ref={scroll} className="chat-scroll" role="region" aria-label={title+' conversation'} tabIndex={0} onScroll={onScroll}><div ref={content}>{messages.length===0?<ChatWelcome game={game} progress={progress} onSend={onSend} busy={busy}/>:<div className="messages">{hasOlder&&<div className="actions" style={{justifyContent:'center'}}><button className="secondary" disabled={loadingOlder||busy} onClick={loadOlder}>{loadingOlder?'Loading…':'Load earlier messages'}</button></div>}{messages.map(m=>{
   const sources=m.parts.find(p=>p.type==='data-sources')?.data,text=chatMessageText(m),ui=m.parts.find(p=>p.type==='data-ui')?.data;
   if(m.role==='assistant'&&!text.trim()&&!ui&&!sources?.length)return null;
-  return <MessageRow key={m.id} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave}/>;
+  return <MessageRow key={m.id} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave} busy={busy} onSend={onSend}/>;
  })}{busy&&<div className="activity" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" aria-hidden="true"/>{chatActivity(messages.at(-1))}</div>}</div>}</div></div>{detached&&messages.length>0&&<div className="chat-jump-wrap"><button type="button" className="chat-jump" onClick={jumpToLatest}><ArrowDown size={16} aria-hidden="true"/>Jump to latest</button></div>}</div>;
 });
 
