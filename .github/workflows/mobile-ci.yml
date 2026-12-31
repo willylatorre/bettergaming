@@ -14,13 +14,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npm install --prefix mobile --no-audit --no-fund
+      - run: npm ci --prefix mobile --no-audit --no-fund
       - run: node --test test/native-api.test.mjs
       - run: npm run build --prefix mobile
       - uses: actions/upload-artifact@v4
         with:
           name: capacitor-preview
-          path: |
-            mobile/www/
-            mobile/package-lock.json
+          path: mobile/www/
+          if-no-files-found: error
+          retention-days: 7

@@ -6,15 +6,15 @@ From the repo root, use Node 24 and install root and mobile dependencies. Build 
 
 ```sh
 npm ci
-npm install --prefix mobile
+npm ci --prefix mobile
 npm run build --prefix mobile
 cd mobile
-npx cap add ios
+npx cap add ios --packagemanager SPM
 npx cap add android
 npx cap sync
 ```
 
-Open Xcode or Android Studio with `npm run ios` or `npm run android` in mobile. Generated projects are currently disposable preview artifacts, not release sources. Commit reviewed platform projects, signing metadata (not secrets), icons and privacy configuration before distribution. CI builds the native web bundle and uploads the bundle and generated mobile lockfile; it never signs or publishes builds.
+Open Xcode or Android Studio with `npm run ios` or `npm run android` in mobile. Generated projects are currently disposable preview artifacts, not release sources. Commit reviewed platform projects, signing metadata (not secrets), icons and privacy configuration before distribution. Mobile CI installs the committed lockfile and uploads the native web bundle. The **iOS preview** GitHub Actions workflow compiles and packages an unsigned iOS simulator app on macOS 26 / Xcode 26 or newer for native configuration and dependency changes, and can also be run manually from Actions. Download the artifact from a successful run; it is simulator-only, not an IPA for physical devices. No workflow signs, launches, uses production credentials or publishes builds.
 
 The backend defaults to https://bettergaming.dev. For a preview deployment, set VITE_NATIVE_API_ORIGIN at build time to its HTTPS origin. Enable ENABLE_NATIVE_EMAIL_AUTH=true on that deployment first; the server allows only the configured Capacitor origins, never cookies or wildcard CORS. Native email/password sign-in uses signed Better Auth bearer sessions in device Keychain/Keystore, not browser storage. Google/account linking remains web-only; native OAuth and store compliance require separate review.
 
