@@ -8,6 +8,10 @@ import {
   buildMemoryContext,
   memoryWasReset,
   loadChatContext,
+  listMemoryItems,
+  MEMORY_PAGE_SIZE,
+  extractionMemory,
+  applyMemoryExtraction,
 } from '../server/memory-items.mjs';
 
 const activeProgress = {
@@ -111,4 +115,77 @@ test('memory reset cutoff and scoped context preserve UI-only answers without su
  assert.deepEqual(context.mem.items,[{kind:'goal',content:'Recruit Rain',edited_by:'user'}]);
  assert.equal(context.hubs[0].url,'https://example.com');
  await assert.rejects(loadChatContext('player','other','question',async()=>({rows:[]})),e=>e.status===404);
+});
+
+test('memory pages use precise scoped cursors and refuse to mix revisions after history changes',async()=>{
+ const make=(i)=>({id:'11111111-1111-4111-8111-'+String(i).padStart(12,'0'),created_at:'2026-12-30T12:00:00.123456Z',kind:'goal',status:'superseded',content:'quest '+i,source_message_id:'9007199254740993'});
+ const rows=Array.from({length:MEMORY_PAGE_SIZE+1},(_,i)=>make(100-i));
+ const calls=[];
+ const sql=async(statement,args)=>{
+  calls.push(args);
+  assert.match(statement,/player_id=\$1 AND game_id=\$2 AND status=\$3/);
+  assert.match(statement,/LIMIT 21/);
+  assert.match(statement,/source_message_id::text/);
+  assert.doesNotMatch(statement,/SELECT \*|embedding|lease/);
+  if(args.length===5){
+   assert.match(statement,/\(created_at,id\)<\(\$4::timestamptz,\$5::uuid\)/);
+   assert.equal(args[3],rows[19].created_at);
+   assert.equal(args[4],rows[19].id);
+  }
+  return {rows:[{memory_revision:args.length===5?8:7,items:args.length===5?[rows[20]]:rows,progressItem:null}]};
+ };
+ const first=await listMemoryItems('alice','ff',{status:'superseded'},sql);
+ assert.equal(first.items.length,20);assert.equal(first.items[0].source_message_id,'9007199254740993');
+ assert.ok(first.nextBefore);
+ await assert.rejects(listMemoryItems('alice','ff',{status:'superseded',before:first.nextBefore,revision:'7'},sql),e=>e.status===409);
+ const next=await listMemoryItems('alice','ff',{status:'superseded',before:first.nextBefore,revision:'8'},sql);
+ assert.deepEqual(next.items,[rows[20]]);assert.equal(next.nextBefore,null);
+ assert.deepEqual(calls[0],['alice','ff','superseded']);
+ await assert.rejects(listMemoryItems('alice','ff',{before:'bad!'},sql),e=>e.status===400);
+ assert.equal(calls.length,3);
+});
+
+test('bounded extraction only mutates visible targets and protects manual edits and resets',async()=>{
+ const limits={maxItems:2,maxChars:512,recentItems:2};
+ const context=await extractionMemory('alice','ff','Recruit Rain','Chapter 2',async(statement,args)=>{
+  assert.match(statement,/SELECT id,kind,content,edited_by,status FROM candidates/);
+  assert.deepEqual(args,['alice','ff','recruit OR rain',2,2]);
+  return {rows:[{...activeGoal,content:'x'.repeat(12000)},userPreference,activeProgress]};
+ },limits);
+ assert.ok(JSON.stringify(context).length<=512);
+ assert.deepEqual(context.items.map(i=>i.id),[userPreference.id,activeProgress.id]);
+ const operation={op:'UPDATE',kind:'goal',content:'Recruit Rain',evidence:'Recruit Rain',targetId:activeGoal.id};
+ const input={playerId:'alice',gameId:'ff',expectedRevision:7,operations:[operation],userMessageId:'9007199254740993',candidateIds:context.items.map(i=>i.id)};
+ let revision=7,reset='0';
+ const sql=async(statement,args)=>{
+  assert.deepEqual(args.slice(-2),['alice','ff']);
+  if(statement.includes('FROM player_games'))return {rows:[{memory_revision:revision,memory_reset_message_id:reset}]};
+  if(statement.includes('FROM messages'))return {rows:[{id:input.userMessageId,content:'Recruit Rain'}]};
+  if(statement.includes("kind='progress'"))return {rows:[{...activeProgress,edited_by:'user'}]};
+  throw Error('Unexpected mutation: '+statement);
+ };
+ await assert.rejects(applyMemoryExtraction(sql,input),/not supplied/);
+ revision=8;
+ await assert.rejects(applyMemoryExtraction(sql,input),e=>e.status===409);
+ revision=7;
+ await assert.rejects(applyMemoryExtraction(sql,{...input,operations:[{op:'ADD',kind:'progress',content:'Recruit Rain',evidence:'Recruit Rain'}]}),/User-edited progress/);
+ reset=input.userMessageId;
+ assert.deepEqual(await applyMemoryExtraction(sql,input),{saved:false,noop:true,reset:true});
+ assert.ok(renderMemorySummary([{...activeProgress,content:'x'.repeat(12000)},activeGoal]).length<=12000);
+ const updated={...activeGoal,content:'Recruit Rain soon'};
+ const writes=[];
+ const apply=await applyMemoryExtraction(async(statement,args)=>{
+  assert.doesNotMatch(statement,/SELECT \* FROM memory_items/);
+  if(statement.includes('FROM player_games'))return {rows:[{memory_revision:7,memory_reset_message_id:'0'}]};
+  if(statement.includes('FROM messages'))return {rows:[{id:input.userMessageId,content:'Recruit Rain'}]};
+  if(statement.includes("kind='progress'"))return {rows:[{...activeProgress,edited_by:'user'}]};
+  if(statement.includes('id=ANY')){assert.deepEqual(args,['alice','ff',[activeGoal.id]]);return {rows:[activeGoal]};}
+  if(statement.startsWith('UPDATE memory_items')){writes.push(args);return {rowCount:1};}
+  if(statement.includes("kind<>'progress'")){assert.match(statement,/LIMIT 24/);return {rows:[updated]};}
+  if(statement.startsWith('UPDATE player_games'))return {rows:[{memory:args[0],progress:args[1],memory_revision:8}]};
+  throw Error('Unexpected SQL: '+statement);
+ },{...input,candidateIds:[activeGoal.id],operations:[{...operation,content:updated.content}]});
+ assert.equal(writes.length,1);assert.equal(apply.saved,true);assert.equal(apply.summary.memory_revision,8);
+ assert.match(apply.summary.memory,/Chapter 2.*\n.*Recruit Rain soon/);assert.equal('items' in apply.summary,false);
+
 });

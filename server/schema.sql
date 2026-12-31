@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS memory_items (
  superseded_by uuid REFERENCES memory_items(id)
 );
 CREATE INDEX IF NOT EXISTS memory_items_player_game_status_idx ON memory_items(player_id,game_id,status);
+CREATE INDEX IF NOT EXISTS memory_items_page_idx ON memory_items(player_id,game_id,status,created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS memory_items_summary_idx ON memory_items(player_id,game_id,(edited_by='user') DESC,updated_at DESC,id) WHERE status='active' AND kind<>'progress';
 -- Rebuildable search data; no provider calls or extension needed.
 CREATE INDEX IF NOT EXISTS memory_items_active_search_idx ON memory_items USING GIN(to_tsvector('simple'::regconfig,content || ' ' || coalesce(evidence,''))) WHERE status='active';
 CREATE INDEX IF NOT EXISTS memory_items_active_recent_idx ON memory_items(player_id,game_id,updated_at DESC,id) WHERE status='active';
