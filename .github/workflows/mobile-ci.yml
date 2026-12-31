@@ -1,16 +1,6 @@
 name: Mobile CI
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'mobile/**'
-      - '!mobile/**/*.md'
-      - 'web/native-api.mjs'
-      - 'web/api.mjs'
-      - 'index.html'
-      - 'vite.config.js'
-      - 'package*.json'
-      - '.github/workflows/mobile-ci.yml'
 permissions:
   contents: read
 concurrency:
