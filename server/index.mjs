@@ -1,3 +1,4 @@
+import {nativeRequest} from './native-origin.mjs';
 import {listWorkspaceGames,workspaceGame,readWorkspaceState,readWorkspaceMemory,readMessagePage} from './workspace.mjs';
 import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,linksFor,gitCommit} from './community-git.mjs';
 import {publicationTick,retryPublication,publicationStatus} from './community-publication.mjs';
@@ -56,9 +57,16 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
  try{
  const path=new URL(req.url,'http://localhost').pathname,method=req.method;
+ const native=nativeRequest({origin:req.headers.origin,path,method,requestedMethod:req.headers['access-control-request-method'],requestedHeaders:req.headers['access-control-request-headers']},nativeEmailEnabled);
+ if(native){
+  if(native.status===403)return json(res,403,{error:'Native request not allowed'});
+  for(const [key,value] of Object.entries(native.headers))res.setHeader(key,value);
+  if(native.status===204){res.writeHead(204);return res.end();}
+  if(req.headers.cookie)return json(res,403,{error:'Cookies are not allowed for native requests'});
+ }
  const bucket=networkBucket(path,method);
  if(bucket)await enforceRate(bucket,clientAddress(req));
- if(path==='/api/public/auth-config'&&method==='GET')return json(res,200,{googleEnabled,nativeEmailEnabled});
+ if(path==='/api/public/auth-config'&&method==='GET')return json(res,200,{googleEnabled:!native&&googleEnabled,nativeEmailEnabled});
  if(path==='/health'){return json(res,200,{ok:true});}
  if(path==='/mcp')return mcpNodeHandler(req,res);
  if(path.startsWith('/api/auth/')||path.startsWith('/.well-known/')){
@@ -66,7 +74,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   return authNodeHandler(req,res);
  }
  if(!path.startsWith('/api/'))return staticFile(req,res,path);
- if(method!=='GET' && req.headers.origin && req.headers.origin!==origin && !(process.env.NODE_ENV!=='production'&&req.headers.origin==='http://localhost:5173'))return json(res,403,{error:'Origin not allowed'});
+ if(!native && method!=='GET' && req.headers.origin && req.headers.origin!==origin && !(process.env.NODE_ENV!=='production'&&req.headers.origin==='http://localhost:5173'))return json(res,403,{error:'Origin not allowed'});
  if(path==='/api/community/games'&&method==='GET')return json(res,200,(await query('SELECT '+gameFields+', (SELECT count(*)::int FROM documents d WHERE d.game_id=g.id) AS document_count FROM games g WHERE '+publicGames+' ORDER BY g.release_date DESC NULLS LAST,g.title')).rows.map(g=>gitBacked(g)?{...g,document_count:gitDocuments(g.id).length}:g));
  const exportGame=path.match(/^\/api\/community\/games\/([a-z0-9-]+)\/export$/);
  if(exportGame&&method==='GET'){
@@ -101,7 +109,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  if(publicProposal&&method==='GET')return json(res,200,await readProposal(publicProposal[1],await getPlayer(req).catch(()=>null)));
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});markPerf('authenticated');
  await enforceRate(method==='GET'?'accountRead':'accountWrite',p.id);
- const me=()=>{const c=config(p),hosted=deploymentMode()==='hosted';return {email:p.email,username:p.username,admin:p.admin,googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing};};
+ const me=()=>{const c=config(p),hosted=deploymentMode()==='hosted';return {email:p.email,username:p.username,admin:p.admin,googleEnabled:!native&&googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing};};
  if(path==='/api/me'&&method==='GET')return json(res,200,me());
  if(path==='/api/workspace'&&method==='GET'){
   const requested=new URL(req.url,'http://localhost').searchParams.get('game')||'';

@@ -1,3 +1,4 @@
+import {apiFetch} from './native-api.mjs';
 import React,{useEffect,useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ArrowLeft, ArrowRight, BookOpen, Gamepad2, LoaderCircle, Search, FileText } from 'lucide-react';
@@ -14,7 +15,7 @@ function usePublicGames(gameId){
  useEffect(()=>{
   const controller=new AbortController();
   setState({loading:true,data:null,error:''});
-  fetch('/api/public/games'+(gameId?'/'+encodeURIComponent(gameId):''),{signal:controller.signal})
+  apiFetch('/api/public/games'+(gameId?'/'+encodeURIComponent(gameId):''),{signal:controller.signal})
    .then(async r=>{if(!r.ok)throw Error(r.status===404?'Game not found.':'Unable to load the game library.');return r.json()})
    .then(data=>setState({loading:false,data,error:''}))
    .catch(e=>{if(!controller.signal.aborted)setState({loading:false,data:null,error:e.message})});

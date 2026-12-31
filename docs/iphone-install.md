@@ -8,6 +8,6 @@ The signed-in web companion can run from the iPhone Home Screen now. It uses the
 
 The Home Screen app still needs an internet connection; it intentionally does not cache private conversations or gameplay content offline. Safari and the Home Screen app can hold separate website sessions, so sign in again if prompted.
 
-## Native iPhone development build later
+## Native iPhone development build
 
-The Expo project lives in `mobile/`. A Mac with full Xcode and a USB-connected iPhone can install a development build using a free Apple ID; the development build needs a local Metro server. A standalone EAS `preview` build uses Apple's ad hoc signing and requires an Apple Developer Program account plus registering the device. The current Mac only has Command Line Tools, so install full Xcode before the local route. Native email sign-in requires `ENABLE_NATIVE_EMAIL_AUTH=true` on an authorized test server; Google sign-in and native response components still need implementation. See `mobile/README.md`.
+The Capacitor project in [mobile/](../mobile/README.md) locally bundles the same web interface. A Mac with full Xcode and a USB-connected iPhone can install a development build with a personal signing team; it does not need a Metro or Vite development server. App Store or TestFlight distribution requires Apple Developer Program membership. Native email sign-in is opt-in on the backend (ENABLE_NATIVE_EMAIL_AUTH=true). Secure storage, streaming and navigation require device verification before distribution.

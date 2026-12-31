@@ -1,3 +1,4 @@
+import {apiFetch} from './native-api.mjs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, ExternalLink, FileText, Globe, Lock, Plus, Save, Search, Send } from 'lucide-react';
 import {GameLogo} from './game-logo.jsx';
@@ -467,7 +468,7 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
       try {
         const form = new FormData();
         form.append('file', file);
-        const response = await fetch('/api/studio/extract', { method: 'POST', body: form });
+        const response = await apiFetch('/api/studio/extract', { method: 'POST', body: form });
         const result = await response.json().catch(() => ({ error: 'Upload failed.' }));
         if (!response.ok) throw Error(result.error || 'Upload failed.');
         setText(result.text);
@@ -489,7 +490,7 @@ export function Studio({ games, active, notify, onGames, me, fixedGame = false }
       const form = new FormData();
       form.append('file', file);
       form.append('model', 'whisper-1');
-      const response = await fetch('/api/studio/transcribe', {
+      const response = await apiFetch('/api/studio/transcribe', {
         method: 'POST',
         headers: { 'X-Source-Permission': 'confirmed' },
         body: form,
