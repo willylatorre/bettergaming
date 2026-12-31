@@ -17,6 +17,7 @@ RUN apt-get update \
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node server ./server
+COPY --chown=node:node shared ./shared
 RUN mkdir -p /data/knowledge && chown node:node /data/knowledge
 USER node
 EXPOSE 3000

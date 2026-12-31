@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs(status,created_at);
 CREATE INDEX IF NOT EXISTS messages_player_game_idx ON messages(player_id,game_id,id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS images jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS activity jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS live_sources jsonb NOT NULL DEFAULT '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS knowledge_sources (
  id uuid PRIMARY KEY, game_id text NOT NULL REFERENCES games(id), url text NOT NULL,

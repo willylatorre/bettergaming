@@ -50,10 +50,10 @@ test('agent tool adapter scopes real MCP requests to the active game',async()=>{
   assert.deepEqual(tools.map(t=>t.function.name),['search_knowledge']);
   const result=await tools[0].function.execute({query:'boss',game:'another-game'},{callId:'fixture-call'});
   assert.deepEqual(JSON.parse(result[0].text),{game:'active-game',query:'boss'});
-  assert.deepEqual(events,[{type:'tool-start',name:'search_knowledge',id:'fixture-call'},{type:'tool-end',id:'fixture-call',ok:true}]);
+  assert.deepEqual(events,[{type:'tool-start',name:'search_knowledge',id:'fixture-call',topic:'bosses'},{type:'tool-end',id:'fixture-call',ok:true}]);
   const controller=new AbortController();controller.abort();
   await assert.rejects(tools[0].function.execute({query:'boss'},{callId:'aborted-call',signal:controller.signal}),{name:'AbortError'});
-  assert.deepEqual(events.slice(-2),[{type:'tool-start',name:'search_knowledge',id:'aborted-call'},{type:'tool-end',id:'aborted-call',ok:false}]);
+  assert.deepEqual(events.slice(-2),[{type:'tool-start',name:'search_knowledge',id:'aborted-call',topic:'bosses'},{type:'tool-end',id:'aborted-call',ok:false}]);
  }finally{await client.close();await server.close();}
 });
 test('retrieval-first answers use one provider generation while misses, complex requests and unresolved evidence retain the agent',async t=>{
@@ -65,13 +65,15 @@ test('retrieval-first answers use one provider generation while misses, complex 
  const final='This final answer includes a sourced fact.';
  const sourced={path:'systems/visions.md',heading:'Visions',section_index:1,revision:2,markdown:'Visions grant the party a set of learnable abilities. Training a Vision unlocks abilities that a character can use in combat.',section_sources:['https://example.org/visions'],document_sources:[]};
  const partial={...sourced,heading:'Equipment',markdown:'Weapons are found in several places. Check equipment in the menu to see which items are available.'};
- for(const {question,prefetch,rows,providerTool} of [
+ const screenshot='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2kAAAAASUVORK5CYII=';
+ for(const {question,prefetch,rows,providerTool,images=[]} of [
   {question:'What does a Vision do?',prefetch:true,rows:[sourced],providerTool:false},
   {question:'What does a Vision do?',prefetch:true,rows:[partial],providerTool:true},
   {question:'What does a Vision do?',prefetch:true,rows:[sourced],providerTool:true},
   {question:'At chapter 3, how should I prioritize my party?',prefetch:false,rows:[sourced],providerTool:true},
   {question:'Which one should I level next?',prefetch:false,rows:[sourced],providerTool:true},
-  {question:'Find a video guide for the chapter 3 dungeon.',prefetch:false,rows:[sourced],providerTool:true}
+  {question:'Find a video guide for the chapter 3 dungeon.',prefetch:false,rows:[sourced],providerTool:true},
+  {question:'What does a Vision do?',prefetch:false,rows:[sourced],providerTool:true,images:[screenshot]}
  ]){
   const sort=[undefined,'latency','throughput','price','invalid',undefined][scenario++];
   if(sort===undefined)delete process.env.CHAT_PROVIDER_SORT;else process.env.CHAT_PROVIDER_SORT=sort;
@@ -95,10 +97,11 @@ test('retrieval-first answers use one provider generation while misses, complex 
   }})});
   const events=[];
   const res=Object.assign(new EventEmitter(),{statusCode:200,setHeader(){},write(){},end(){this.writableFinished=true;this.emit('finish')}});
-  const answer=await traceRequest({method:'POST',url:'/api/games/active-game/chat'},res,async()=>{const value=await model.chat({c:{key:'test',chat:'vendor/test'},game:'active-game',history:[{role:'user',content:question}],mem:{},emit:e=>events.push(e),router,knowledgeServer:server});markPerf('persisted');res.end();return value;});
+  const answer=await traceRequest({method:'POST',url:'/api/games/active-game/chat'},res,async()=>{const value=await model.chat({c:{key:'test',chat:'vendor/test'},game:'active-game',history:[{role:'user',content:question}],mem:{},images,emit:e=>events.push(e),router,knowledgeServer:server});markPerf('persisted');res.end();return value;});
   const confident=prefetch&&rows[0]===sourced;
   assert.equal(requests.length,providerTool?2:1,question);
   assert.equal(requests[0].tool_choice,confident?'auto':'required');
+  if(images.length){assert.equal(requests[0].model,process.env.CHAT_VISION_MODEL||'google/gemini-3-flash-preview');assert.ok(requests[0].input.some(item=>Array.isArray(item.content)&&item.content.some(part=>part.type==='input_image'&&part.image_url===screenshot)));}
   assert.ok(requests[0].instructions.includes('Current game: active-game.'));
   assert.ok(requests[0].instructions.indexOf('Available leaf components')<requests[0].instructions.indexOf('Current game: active-game.'));
   for(const request of requests){assert.equal(request.provider?.sort,['latency','throughput','price'].includes(sort)?sort:undefined);assert.equal(request.max_output_tokens,3500);}

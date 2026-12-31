@@ -9,14 +9,14 @@ import {answerContext} from './ui.mjs';
 // follow-up event, or a follow-up for an uncommitted answer.
 export async function persistChatCompletion({playerId,gameId,userMessageId,answer,lease}){
  const result=await query(`WITH saved AS (
-  INSERT INTO messages(player_id,game_id,role,content,ui,live_sources)
-  VALUES($1,$2,'assistant',$3,$4,$5) RETURNING id,player_id,game_id
+  INSERT INTO messages(player_id,game_id,role,content,ui,live_sources,activity)
+  VALUES($1,$2,'assistant',$3,$4,$5,$10) RETURNING id,player_id,game_id
  ), recorded AS (
   INSERT INTO chat_outbox(message_id,user_message_id,player_id,game_id,evidence,live_evidence)
   SELECT id,$6,player_id,game_id,$7,$8 FROM saved RETURNING message_id
  ), released AS (
   DELETE FROM active_chat_leases WHERE id=$9 AND player_id=$1
- ) SELECT message_id FROM recorded`,[playerId,gameId,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[]),userMessageId,JSON.stringify(answer.evidence||[]),JSON.stringify(answer.liveEvidence||[]),lease]);
+ ) SELECT message_id FROM recorded`,[playerId,gameId,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[]),userMessageId,JSON.stringify(answer.evidence||[]),JSON.stringify(answer.liveEvidence||[]),lease,JSON.stringify(answer.activity||[])]);
  return result.rows[0].message_id;
 }
 

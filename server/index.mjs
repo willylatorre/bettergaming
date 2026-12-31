@@ -6,6 +6,8 @@ import {transcriptFetchOrigin} from './youtube.mjs';
 import { createServer } from 'node:http';
 import {traceRequest,markPerf} from './performance.mjs';
 import { pipeUIMessageStreamToResponse } from 'ai';
+import {imageDataType,MAX_CHAT_IMAGES,MAX_IMAGE_DATA_LENGTH} from '../shared/chat-images.mjs';
+import {collectActivity} from '../shared/chat-activity.mjs';
 import { createChatStream } from './chat-stream.mjs';
 import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
@@ -55,7 +57,7 @@ async function staticFile(req,res,path){const root=resolve('dist');const abs=res
 const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://imgs.search.brave.com https://www.jp.square-enix.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
  if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000');
- res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
+ res.setHeader('Permissions-Policy','camera=(), microphone=(self), geolocation=()');
  try{
  const path=new URL(req.url,'http://localhost').pathname,method=req.method;
  const native=nativeRequest({origin:req.headers.origin,path,method,requestedMethod:req.headers['access-control-request-method'],requestedHeaders:req.headers['access-control-request-headers']},nativeEmailEnabled);
@@ -202,6 +204,13 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(itemId&&method==='DELETE')return json(res,200,await deleteManualMemoryItem(p.id,game,itemId));
   return json(res,405,{error:'Method not allowed'});
  }
+ const attachment=path.match(/^\/api\/games\/([a-z0-9-]+)\/messages\/([1-9][0-9]{0,18})\/images\/([0-2])$/);
+ if(attachment&&method==='GET'){
+  const [,game,id,index]=attachment;
+  if(BigInt(id)>9223372036854775807n||!await getVisibleGameWithMembership(game,p.id))return json(res,404,{error:'Image not found'});
+  const row=(await query("SELECT images->$4::int AS image FROM messages WHERE player_id=$1 AND game_id=$2 AND id=$3 AND role='user'",[p.id,game,id,Number(index)])).rows[0];
+  return row?.image?json(res,200,{url:row.image}):json(res,404,{error:'Image not found'});
+ }
  const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|messages|memory|documents|sources|source-status|hubs)$/);
  if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGameWithMembership(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});
   if(action==='source-status'&&method==='GET')return json(res,200,await getSourceStatus(p.id,game,gameRecord));
@@ -230,16 +239,18 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   }
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));return json(res,200,{ok:true,...(await saveLegacyMemory(p.id,game,i))});}
   if(action==='chat'&&method==='POST'){
-   const i=z.object({message:z.string().trim().min(1).max(12000),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
+   const i=z.object({message:z.string().trim().min(1).max(12000),images:z.array(z.string().max(MAX_IMAGE_DATA_LENGTH).refine(value=>Boolean(imageDataType(value)),'Invalid image')).max(MAX_CHAT_IMAGES).default([]),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
    let lease,lockHeld=true;
    const releaseLocal=()=>{if(lockHeld){activeChats.delete(lock);lockHeld=false;}};
-   try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceChatDailyRates(p.id);await reserveChat(p,game,i.requestId);markPerf('admission');const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content) VALUES($1,$2,'user',$3) RETURNING id",[p.id,game,i.message])).rows[0].id;const context=await loadChatContext(p.id,game,i.message);markPerf('history');
+   try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceChatDailyRates(p.id);await reserveChat(p,game,i.requestId);markPerf('admission');const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content,images) VALUES($1,$2,'user',$3,$4) RETURNING id",[p.id,game,i.message,JSON.stringify(i.images)])).rows[0].id;const context=await loadChatContext(p.id,game,i.message);markPerf('history');
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
    res.once('close',onClose);if(res.destroyed)abort.abort();
    let providerWork;
    try{
     const stream=createChatStream(emit=>(providerWork=(async()=>{
-     const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,...context,emit,signal:abort.signal});
+     const activity=[];
+     const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,...context,images:i.images,emit:event=>{collectActivity(activity,event);emit(event);},signal:abort.signal});
+     answer.activity=activity.map(step=>step.state==='running'?{...step,state:'error'}:step);
      markPerf('provider_complete');if(abort.signal.aborted)throw Error('Client disconnected.');
      // Commit the answer, outbox and lease release before AI SDK emits finish.
      await persistChatCompletion({playerId:p.id,gameId:game,userMessageId:sourceMessageId,answer,lease});
