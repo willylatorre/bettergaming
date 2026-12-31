@@ -262,6 +262,7 @@ export async function voteProposal(player,id,value){
   const row=(await sql("SELECT kp.id,kp.status FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id WHERE kp.id=$1 AND g.scope='community' AND g.publication='published' FOR UPDATE OF kp",[id])).rows[0];
   if(!row)throw failure('Submission not found',404);
   if(row.status!=='pending')throw failure('Submission is no longer open.',409);
+  if(communityGitEnabled()&&await publicationStatus(id,sql))throw failure('Voting closed when publication was approved.',409);
   if(value===0)await sql('DELETE FROM knowledge_proposal_votes WHERE proposal_id=$1 AND player_id=$2',[id,player]);
   else await sql('INSERT INTO knowledge_proposal_votes(proposal_id,player_id,value) VALUES($1,$2,$3) ON CONFLICT(proposal_id,player_id) DO UPDATE SET value=EXCLUDED.value,updated_at=now()',[id,player,value]);
   const counts=(await sql('SELECT (SELECT count(*)::int FROM knowledge_proposal_votes WHERE proposal_id=$1 AND value=1) AS upvotes,(SELECT count(*)::int FROM knowledge_proposal_votes WHERE proposal_id=$1 AND value=-1) AS downvotes',[id])).rows[0];
@@ -276,6 +277,7 @@ export async function reviewProposal(id,reviewer,action,{reason=""}={}){
   if(proposal.status!=='pending')throw failure('Submission is not awaiting review.');
   if(communityGitEnabled()&&await publicationStatus(id,sql))throw failure('Publication already approved; use the publication retry control if needed.');
   if(action==='reject'){
+   if(!String(reason||'').trim())throw failure('Enter a reason for rejecting this contribution.',400);
    await sql("UPDATE knowledge_proposals SET status='rejected',reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000)]);
    return {status:'rejected'};
   }
