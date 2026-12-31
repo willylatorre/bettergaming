@@ -19,7 +19,8 @@ import {runBackground} from './background.mjs';
 import {memoryEmbeddingTick} from './memory-vector.mjs';
 import {persistChatCompletion,dispatchChatOutbox,getSourceStatus} from './chat-outbox.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
-import {extractTextFromFile} from './extract.mjs';
+import {extractionService} from './extract-service.mjs';
+import {MAX_UPLOAD_BYTES} from './extract-errors.mjs';
 import {lookupGames} from './game-lookup.mjs';
 import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
@@ -256,12 +257,24 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  }
  if(path==='/api/studio/extract'&&method==='POST'){
   if(!req.headers['content-type']?.startsWith('multipart/form-data;'))return json(res,400,{error:'Upload must use multipart/form-data.'});
-  const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>12*1024*1024)return json(res,413,{error:'Upload exceeds 12 MB.'});chunks.push(c);}
-  let form;try{form=await new Request('http://localhost',{method:'POST',headers:{'content-type':req.headers['content-type']},body:Buffer.concat(chunks)}).formData();}catch{return json(res,400,{error:'Invalid upload.'});}
-  const file=form.get('file');if(!file||typeof file==='string')return json(res,400,{error:'Choose a file to upload.'});
-  const name=typeof file.name==='string'?file.name:'';
-  const text=await extractTextFromFile(name,file.type,Buffer.from(await file.arrayBuffer()));
-  return json(res,200,{text,name});
+  return await extractionService.withSlot(async extract=>{
+   const abort=new AbortController(),onClose=()=>abort.abort();
+   res.once('close',onClose);
+   // Terminate abandoned/slow uploads before they can occupy the admission slot indefinitely.
+   const uploadTimer=setTimeout(()=>req.destroy(),60000);
+   try{
+    const declared=Number(req.headers['content-length']);
+    if(declared>MAX_UPLOAD_BYTES)return json(res,413,{error:'Upload exceeds 12 MB.'});
+    const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>MAX_UPLOAD_BYTES)return json(res,413,{error:'Upload exceeds 12 MB.'});chunks.push(c);}
+    clearTimeout(uploadTimer);
+    let form;try{form=await new Request('http://localhost',{method:'POST',headers:{'content-type':req.headers['content-type']},body:Buffer.concat(chunks)}).formData();}catch{return json(res,400,{error:'Invalid upload.'});}
+    const file=form.get('file');if(!file||typeof file==='string')return json(res,400,{error:'Choose a file to upload.'});
+    const name=typeof file.name==='string'?file.name:'';
+    const text=await extract(name,file.type,Buffer.from(await file.arrayBuffer()),{signal:abort.signal});
+    if(!res.destroyed)return json(res,200,{text,name});
+   }catch(error){if(!res.destroyed)throw error;}
+   finally{clearTimeout(uploadTimer);res.off('close',onClose);}
+  });
  }
  if(path==='/api/studio/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'path' AS path,j.result,j.error,j.created_at,g.scope,g.title FROM jobs j JOIN games g ON g.id=j.game_id WHERE j.player_id=$1 AND j.kind IN ('ingestion','game','source','hub') ORDER BY j.created_at DESC LIMIT 100",[p.id])).rows);
  if(path==='/api/studio/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
