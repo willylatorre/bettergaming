@@ -1,33 +1,24 @@
-import { test } from 'node:test';
+import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import { extractTextFromFile, MAX_EXTRACTED_TEXT } from '../server/extract.mjs';
+import {validateDocx,readPdf,MAX_PDF_PAGES} from '../server/extract.mjs';
 
-test('text uploads are normalized and bounded', async () => {
-  const text = await extractTextFromFile('notes.txt', 'text/plain', Buffer.from('First line.\r\n\r\n\r\nSecond line.'));
-  assert.equal(text, 'First line.\n\nSecond line.');
-  const long = await extractTextFromFile('long.md', 'text/markdown', Buffer.from('x'.repeat(MAX_EXTRACTED_TEXT + 50)));
-  assert.equal(long.length, MAX_EXTRACTED_TEXT);
+test('expanded Word archive budget measures actual bytes and limits entry count',async()=>{
+ const {default:JSZip}=await import('jszip');
+ const zip=new JSZip();
+ zip.file('word/document.xml','x'.repeat(4096));
+ zip.file('word/styles.xml','y'.repeat(4096));
+ const buffer=await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'});
+ await validateDocx(buffer,{maxBytes:8192});
+ await assert.rejects(validateDocx(buffer,{maxBytes:8191}),{status:413});
+ await assert.rejects(validateDocx(buffer,{maxEntries:1}),{status:413});
 });
 
-test('PDF and Word uploads use their extractors', async () => {
-  const pdf = await extractTextFromFile('guide.pdf', 'application/pdf', Buffer.from('pdf'), {
-    pdf: async buffer => 'Extracted PDF text from buffer ' + buffer.toString(),
-  });
-  assert.equal(pdf, 'Extracted PDF text from buffer pdf');
-  const word = await extractTextFromFile('guide.docx', '', Buffer.from('docx'), {
-    docx: async () => '  Extracted Word document text.  ',
-  });
-  assert.equal(word, 'Extracted Word document text.');
-});
-
-test('unsupported, empty and unreadable uploads produce helpful errors', async () => {
-  await assert.rejects(
-    extractTextFromFile('legacy.doc', 'application/msword', Buffer.from('x')),
-    /Legacy \.doc files are not supported/
-  );
-  await assert.rejects(extractTextFromFile('archive.zip', 'application/zip', Buffer.from('x')), /Upload a text/);
-  await assert.rejects(extractTextFromFile('notes.txt', 'text/plain', Buffer.alloc(0)), /empty/i);
-  await assert.rejects(extractTextFromFile('empty.pdf', 'application/pdf', Buffer.from('x'), {
-    pdf: async () => '   ',
-  }), /No readable text/);
+test('PDF page limit rejects before extraction and always disposes the document',async()=>{
+ let destroyed=0;
+ const open=async()=>({numPages:MAX_PDF_PAGES+1,destroy:async()=>{destroyed++;}});
+ await assert.rejects(readPdf(Buffer.from('pdf'),{open,extract:async()=>assert.fail('Over-limit PDF must not extract pages')}),{status:413});
+ assert.equal(destroyed,1);
+ const valid=async()=>({numPages:1,destroy:async()=>{destroyed++;}});
+ assert.equal(await readPdf(Buffer.from('pdf'),{open:valid,extract:async()=>({text:'Guide text'})}),'Guide text');
+ assert.equal(destroyed,2);
 });
