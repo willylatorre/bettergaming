@@ -1,6 +1,6 @@
 import {apiFetch} from './native-api.mjs';
 import React,{Activity,memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {Gamepad2,Sparkles,ArrowRight,ArrowDown,LoaderCircle,Send,Square} from 'lucide-react';
+import {Gamepad2,ArrowUp,ArrowRight,ArrowDown,LoaderCircle,Square} from 'lucide-react';
 import {useChat} from '@ai-sdk/react';
 import {DefaultChatTransport} from 'ai';
 import {lazyView,ViewBoundary} from './lazy-view.jsx';
@@ -27,9 +27,53 @@ const MessageRow=memo(function MessageRow({role,text,ui,sources,saved,pendingSou
 
 // Only the composer subscribes to the draft. Typing cannot render the transcript.
 const Composer=memo(function Composer({title,busy,error,onSend,onStop}){
- const [prompt,setPrompt]=useState(''),form=useRef(null);
- function submit(e){e.preventDefault();if(onSend(prompt))setPrompt('');}
- return <div className="composer-wrap">{error&&<div className="error" role="alert">{error.message}</div>}<form ref={form} className="composer" onSubmit={submit}><textarea rows={2} aria-label={'Message about '+title} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={'Ask about '+title+'…'} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();form.current.requestSubmit()}}}/><div className="composer-bottom"><span><Sparkles size={14}/> Game knowledge connected</span>{busy?<button className="send stop-generation" type="button" onClick={onStop} aria-label="Stop generating"><Square size={15} fill="currentColor"/></button>:<button className="send" type="submit" disabled={!prompt.trim()} aria-label="Send message"><Send size={18}/></button>}</div></form><small>Answers can be incomplete. Verify game-changing decisions with sources.</small></div>;
+ const [prompt,setPrompt]=useState(''),input=useRef(null);
+ const limit=12000,remaining=limit-prompt.length;
+ const resize=useCallback(()=>{
+  if(CSS.supports('field-sizing','content'))return;
+  const field=input.current;
+  field.style.height='auto';
+  field.style.height=field.scrollHeight+'px';
+ },[]);
+ useLayoutEffect(resize,[prompt,resize]);
+ useLayoutEffect(()=>{
+  if(CSS.supports('field-sizing','content'))return;
+  const field=input.current;
+  let width=field.clientWidth;
+  const observer=new ResizeObserver(()=>{
+   if(field.clientWidth!==width){width=field.clientWidth;resize();}
+  });
+  observer.observe(field);
+  return ()=>observer.disconnect();
+ },[resize]);
+ function submit(event){
+  event.preventDefault();
+  if(!busy&&remaining>=0&&onSend(prompt))setPrompt('');
+ }
+ function handleKey(event){
+  if(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229)return;
+  if(event.key==='Escape'&&busy&&!event.repeat){
+   event.preventDefault();
+   onStop();
+  }else if(event.key==='Enter'&&!event.shiftKey&&!event.altKey){
+   event.preventDefault();
+   if(!busy&&!event.repeat)event.currentTarget.form.requestSubmit();
+  }
+ }
+ return <div className="composer-wrap">
+  {error&&<div className="error" role="alert">{error.message}</div>}
+  <form className="composer" onSubmit={submit}>
+   <textarea ref={input} rows={1} value={prompt} aria-label={'Ask about '+title}
+    aria-invalid={remaining<0} onChange={event=>setPrompt(event.target.value)}
+    placeholder={busy?'Draft a follow-up…':'Ask about '+title+'…'} onKeyDown={handleKey}/>
+   <div className="composer-bottom">
+    <span className="composer-hint">{busy?'Generating reply…':'Enter to send · Shift + Enter for a new line'}</span>
+    {remaining<=500&&<span className="composer-count" role="status">{remaining<0?'Remove '+(-remaining)+' characters':remaining+' left'}</span>}
+    {busy?<button className="send stop-generation" type="button" onClick={onStop} aria-label="Stop generating" title="Stop generating (Esc)"><Square size={14} fill="currentColor"/></button>
+     :<button className="send" type="submit" disabled={!prompt.trim()||remaining<0} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={21}/></button>}
+   </div>
+  </form>
+ </div>;
 });
 
 const Transcript=memo(function Transcript({title,scope,messages,saved,pendingSources,canSave,onSave,onSend,busy,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
