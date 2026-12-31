@@ -1,3 +1,4 @@
+import {publicApiUrl} from './native-api.mjs';
 import React,{useEffect,useState} from 'react';
 import {BookOpen,ChevronRight,ExternalLink,FileText,GitPullRequest,Globe,Plus,Search,Download,X} from 'lucide-react';
 import {Markdown} from './markdown.jsx';
@@ -58,7 +59,7 @@ export function KnowledgeReader({detail,onContribute,onEdit,renderDocumentFooter
     <button className={'knowledge-nav-item '+(section==='hubs'?'current':'')} aria-current={section==='hubs'?'page':undefined} onClick={()=>openSection('hubs')}><Globe size={15}/><span>KnowledgeHub</span><small>{detail.hubs?.length||0}</small></button>
     <button className={'knowledge-nav-item '+(section==='sources'?'current':'')} aria-current={section==='sources'?'page':undefined} onClick={()=>openSection('sources')}><ExternalLink size={15}/><span>Community sources</span><small>{detail.sources?.length||0}</small></button>
     {publicContributions&&<button className={'knowledge-nav-item '+(section==='submissions'?'current':'')} aria-current={section==='submissions'?'page':undefined} onClick={()=>openSection('submissions')}><GitPullRequest size={15}/><span>Community submissions</span></button>}
-    {showExport&&<a className="knowledge-nav-item" href={'/api/community/games/'+detail.game.id+'/export'} download><Download size={15}/><span>Export all (JSON)</span></a>}
+    {showExport&&<a className="knowledge-nav-item" href={publicApiUrl('/api/community/games/'+detail.game.id+'/export')} download><Download size={15}/><span>Export all (JSON)</span></a>}
    </nav>
   </aside>;
  return <div className={'knowledge-reader'+(compact?' compact':'')}>

@@ -1,36 +1,21 @@
-# BetterGaming mobile companion
+# BetterGaming native preview (Capacitor)
 
-Separate Expo Router project. Root web/server build and deployment are unchanged. The native preview uses the same public catalog/document APIs, account entitlements, and streaming chat endpoint: no second game database or model keys.
+The same locally bundled React/Vite UI, chat transport, validated widgets, knowledge and contributions run on iOS and Android. No remote WebView URL, Expo or duplicate UI. The normal web build remains unchanged.
 
-## Local development
+From the repo root, use Node 24 and install root and mobile dependencies. Build and generate platform projects:
 
-Use Node 24 and an Expo development build:
 ```sh
+npm ci
+npm install --prefix mobile
+npm run build --prefix mobile
 cd mobile
-npm install
-npx expo install --check
-npm run typecheck
-npm test
-npm run start
-```
-For native iOS/Android: `npm run ios` or `npm run android`. Set `EXPO_PUBLIC_API_ORIGIN` to the HTTPS backend origin; defaults to production, so use a dedicated HTTPS test environment for chat. Never configure provider secrets in the app.
-
-Native email login uses Better Auth's signed bearer session plugin, opt-in via the backend flag `ENABLE_NATIVE_EMAIL_AUTH=true`. It is disabled by default; enable only on a test deployment first. Tokens are persisted in Expo SecureStore, not preferences; server-side player identity and entitlements remain authoritative. The native preview supports existing email/password users; Google OAuth/deep-link integration remains a follow-up. The app does not create accounts, purchase subscriptions, or expose MCP access tokens.
-
-## EAS
-
-The owner must link the project in their Expo account and set `EXPO_PUBLIC_EAS_PROJECT_ID` to its project ID in the EAS environment. The project updates URL is derived from this public ID. Without it, Expo Updates is disabled. Run `eas init` under the owner's account and verify the generated project metadata before builds. The profiles/channels are development (internal development client), preview (internal), and production (store build). Keep credentials in EAS, not the repo.
-
-```sh
-eas build --profile development --platform ios
-eas build --profile preview --platform all
-eas update --channel preview --environment preview --message "Preview update"
+npx cap add ios
+npx cap add android
+npx cap sync
 ```
 
-Production builds and an explicit production update require owner approval. Increase app version for native dependency/config changes before publishing OTA updates (runtime policy is appVersion). Use the preview environment/channel to smoke-test updates before production. CI runs dependency install/typecheck/tests/bundling without credentials and uploads the generated lockfile; commit the verified lockfile before switching CI to npm ci. CI does not publish to EAS.
+Open Xcode or Android Studio with `npm run ios` or `npm run android` in mobile. Generated projects are currently disposable preview artifacts, not release sources. Commit reviewed platform projects, signing metadata (not secrets), icons and privacy configuration before distribution. CI builds the native web bundle and uploads the bundle and generated mobile lockfile; it never signs or publishes builds.
 
-## Remaining release checks
+The backend defaults to https://bettergaming.dev. For a preview deployment, set VITE_NATIVE_API_ORIGIN at build time to its HTTPS origin. Enable ENABLE_NATIVE_EMAIL_AUTH=true on that deployment first; the server allows only the configured Capacitor origins, never cookies or wildcard CORS. Native email/password sign-in uses signed Better Auth bearer sessions in device Keychain/Keystore, not browser storage. Google/account linking remains web-only; native OAuth and store compliance require separate review.
 
-- Device/simulator verification of secure session, login/logout/expiry, navigation and streaming; enable the backend flag only after review.
-- Native Google sign-in, richer Markdown and the validated native response component registry.
-- Add platform icons/splash, privacy disclosures, and approved store billing approach before distribution. No native payments implemented.
+Keep CapacitorHttp fetch interception disabled to preserve the AI SDK SSE stream. Before store distribution, verify device login, logout, expiry, navigation, streaming/stop, network switching, keyboard/safe areas, and external links; review Apple/Google account, sign-in, privacy, billing and signing requirements. No store submission is performed by CI.

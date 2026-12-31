@@ -1,3 +1,4 @@
+import {apiFetch} from './native-api.mjs';
 import React,{Activity,memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Gamepad2,Sparkles,ArrowRight,LoaderCircle,Send,Square} from 'lucide-react';
 import {useChat} from '@ai-sdk/react';
@@ -93,7 +94,7 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
  const initialMessages=useMemo(()=>toChatMessages(state.messages),[state.messages]);
  const [transport]=useState(()=>new DefaultChatTransport({
   api:'/api/games/'+game.id+'/chat',
-  fetch:async(...args)=>{const trace=chatPerf.current,response=await fetch(...args);captureTrace(trace,response);return response;},
+  fetch:async(...args)=>{const trace=chatPerf.current,response=await apiFetch(...args);captureTrace(trace,response);return response;},
   prepareSendMessagesRequest:({messages})=>({body:{message:messages.at(-1).parts.filter(p=>p.type==='text').map(p=>p.text).join(''),requestId:crypto.randomUUID()}})
  }));
  const {messages,sendMessage,status,error,clearError,setMessages,stop}=useChat({

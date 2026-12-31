@@ -1,3 +1,4 @@
+import {isNativeApp} from './native-api.mjs';
 import {beginPerf,finishPerf} from './performance.mjs';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {MessagesSquare,Database,Settings,LogOut,Plus,BookOpen,CheckCircle2,ArrowRight,ShieldCheck,Menu,LoaderCircle,Globe,GitPullRequest,Lock} from 'lucide-react';
@@ -129,7 +130,7 @@ export function App(){
  useEffect(()=>{if(me&&active&&loaded&&['chat','memory','knowledge'].includes(view))void refreshState(active)},[active,view,me?.email,loaded,refreshState]);
  useEffect(()=>{if(me&&active&&view==='memory'&&loaded&&state)void refreshMemory(active)},[active,view,me?.email,loaded,Boolean(state),refreshMemory]);
  async function created(id,{keepCurrent=false}={}){const owner=session.current;await refreshGames();if(session.current===owner){setAdding(false);if(!keepCurrent)go('chat',id)}}
- async function signOut(){try{await api('/api/auth/sign-out',{});clearSession()}catch(e){notify(e.message)}}
+ async function signOut(){try{await api('/api/auth/sign-out',{});clearSession()}catch(e){if(isNativeApp())clearSession();notify(e.message)}}
  const add=()=>{viewIntent('add');setSidebar(false);setAdding('add')};
  const promote=()=>{viewIntent('add');setSidebar(false);setAdding('promote')};
  if(me===undefined)return <div className="auth-page"><LoaderCircle className="spin"/></div>;

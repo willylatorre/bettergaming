@@ -1,3 +1,4 @@
+import {nativeOrigins} from './native-origin.mjs';
 import { betterAuth } from 'better-auth';
 import { jwt,bearer } from 'better-auth/plugins';
 import { mcp, requireMcpAuth } from '@better-auth/mcp';
@@ -17,7 +18,7 @@ export const googleEnabled=!!google;
 export const nativeEmailEnabled=process.env.ENABLE_NATIVE_EMAIL_AUTH==='true';
 export const auth=betterAuth({
  baseURL:origin,basePath:'/api/auth',secret:process.env.APP_SECRET,database:db,
- emailAndPassword:{enabled:true},socialProviders:google?{google}:{},account:{accountLinking:{enabled:true,disableImplicitLinking:true,allowDifferentEmails:false}},trustedOrigins:[origin,...(process.env.NODE_ENV!=='production'?['http://localhost:5173']:[])],
+ emailAndPassword:{enabled:true},socialProviders:google?{google}:{},account:{accountLinking:{enabled:true,disableImplicitLinking:true,allowDifferentEmails:false}},trustedOrigins:[origin,...(nativeEmailEnabled?nativeOrigins:[]),...(process.env.NODE_ENV!=='production'?['http://localhost:5173']:[])],
  disabledPaths:['/token'],
  plugins:[...(nativeEmailEnabled?[bearer({requireSignature:true})]:[]),jwt({disableSettingJwtHeader:true}),mcp({loginPage:'/sign-in',consentPage:'/consent',resource:origin+'/mcp',scopes:['openid','profile','email','offline_access','knowledge:read'],allowDynamicClientRegistration:true,allowUnauthenticatedClientRegistration:true})]
 });
