@@ -4,14 +4,14 @@ import { Header } from './public-header.jsx';
 import { api } from './api.mjs';
 import { lineDiff } from './diff.mjs';
 import { signInUrl } from './routes.mjs';
-import {approvalRatio,rankedContributions} from './contribution-ranking.mjs';
+import {reviewState,approvalRatio,rankedContributions} from './contribution-ranking.mjs';
 import './catalog.css';
 import './contributions-table.css';
 
 const MarkdownEditor = React.lazy(() => import('./markdown-editor.jsx').then(module => ({ default: module.MarkdownEditor })));
 
 const kindLabel = { edit: 'Edit', note: 'Note', report: 'Report', ingestion:'Knowledge edit',source:'Source',hub:'KnowledgeHub',game:'New game' };
-const statusLabel={pending:'Pending',review:'Pending review',approved:'Approved',done:'Merged',rejected:'Rejected',stale:'Stale',failed:'Failed',queued:'Queued',running:'Processing',withdrawn:'Withdrawn'};
+const statusLabel={publishing:'Publishing',publication_failed:'Publication blocked',pending:'Pending',review:'Pending review',approved:'Approved',done:'Merged',rejected:'Rejected',stale:'Stale',failed:'Failed',queued:'Queued',running:'Processing',withdrawn:'Withdrawn'};
 const reasonLabel = { inaccurate: 'Inaccurate', outdated: 'Outdated', unverified: 'Unsupported / unverified claim', broken_source: 'Broken source', other: 'Other' };
 
 function ProposalDiff({ before = '', after = '' }) {
@@ -41,12 +41,12 @@ export function SubmissionCard({ proposal: p, me, onVote, onDecision, onPublicat
   const publicPath = typeof location !== 'undefined' ? location.pathname + location.search + location.hash : '/games';
   const signedIn = !!me;
   const [reason,setReason]=useState(''),[rejecting,setRejecting]=useState(false);
-  const stale=p.kind==='edit'&&p.current_revision!=null&&Number(p.base_revision)!==Number(p.current_revision)&&p.status==='pending';
+  const state=reviewState(p),stale=state==='stale';
   const base=p.base_markdown??(p.current_revision==null||Number(p.current_revision)===Number(p.base_revision)?p.current_markdown:null);
   return <article className="submission-card">
     <div className="submission-head">
       <div>
-        <div className="submission-meta"><span className="submission-kind">{kindLabel[p.kind] || p.kind}</span><span className={'status ' + p.status}>{p.status === 'pending' ? 'Pending · unverified' : p.status}</span>{p.status === 'approved' && p.merged_revision && <span className="knowledge-revision">Revision {p.merged_revision}</span>}</div>
+        <div className="submission-meta"><span className="submission-kind">{kindLabel[p.kind] || p.kind}</span><span className={'status ' + state}>{state === 'pending' ? 'Pending · unverified' : statusLabel[state]||state}</span>{p.status === 'approved' && p.merged_revision && <span className="knowledge-revision">Revision {p.merged_revision}</span>}</div>
         <h3>{p.summary || kindLabel[p.kind]}</h3>
         <p className="muted submission-byline">
           {p.game_title && <a href={'/games/' + p.game_id + '#doc=' + encodeURIComponent(p.path)}>{p.game_title}</a>}
@@ -55,8 +55,8 @@ export function SubmissionCard({ proposal: p, me, onVote, onDecision, onPublicat
       </div>
       <div className="submission-votes" aria-label="Community votes">
         {signedIn ? <>
-          <button type="button" className={'vote-button' + (p.my_vote === 1 ? ' active' : '')} disabled={!!busy || p.status !== 'pending'} onClick={() => onVote?.(p, p.my_vote === 1 ? 0 : 1)} aria-label="Thumbs up" aria-pressed={p.my_vote === 1}><ThumbsUp size={15} /><span>{p.upvotes || 0}</span></button>
-          <button type="button" className={'vote-button' + (p.my_vote === -1 ? ' active' : '')} disabled={!!busy || p.status !== 'pending'} onClick={() => onVote?.(p, p.my_vote === -1 ? 0 : -1)} aria-label="Thumbs down" aria-pressed={p.my_vote === -1}><ThumbsDown size={15} /><span>{p.downvotes || 0}</span></button>
+          <button type="button" className={'vote-button' + (p.my_vote === 1 ? ' active' : '')} disabled={!!busy || state !== 'pending'} onClick={() => onVote?.(p, p.my_vote === 1 ? 0 : 1)} aria-label="Thumbs up" aria-pressed={p.my_vote === 1}><ThumbsUp size={15} /><span>{p.upvotes || 0}</span></button>
+          <button type="button" className={'vote-button' + (p.my_vote === -1 ? ' active' : '')} disabled={!!busy || state !== 'pending'} onClick={() => onVote?.(p, p.my_vote === -1 ? 0 : -1)} aria-label="Thumbs down" aria-pressed={p.my_vote === -1}><ThumbsDown size={15} /><span>{p.downvotes || 0}</span></button>
         </> : <>
           <a className="vote-button" href={signInUrl(publicPath)} aria-label="Sign in to vote up"><ThumbsUp size={15} /><span>{p.upvotes || 0}</span></a>
           <a className="vote-button" href={signInUrl(publicPath)} aria-label="Sign in to vote down"><ThumbsDown size={15} /><span>{p.downvotes || 0}</span></a>
@@ -83,20 +83,20 @@ function VoteButtons({item:p,me,onVote,busy}){
  const path=typeof location!=='undefined'?location.pathname+location.search:'/contributions';
  return <div className="contribution-vote-cell"><div className="submission-votes">{[1,-1].map(value=>{
  const Icon=value===1?ThumbsUp:ThumbsDown,count=value===1?p.upvotes:p.downvotes,label=value===1?'Thumbs up':'Thumbs down';
- return me?<button key={value} className={'vote-button'+(p.my_vote===value?' active':'')} type="button" disabled={busy||p.status!=='pending'} aria-label={label+' '+p.summary} aria-pressed={p.my_vote===value} onClick={()=>onVote?.(p,p.my_vote===value?0:value)}><Icon size={15}/>{count||0}</button>:<a key={value} className="vote-button" href={signInUrl(path)} aria-label={'Sign in to vote '+(value===1?'up':'down')}><Icon size={15}/>{count||0}</a>
+ return me?<button key={value} className={'vote-button'+(p.my_vote===value?' active':'')} type="button" disabled={busy||reviewState(p)!=='pending'} aria-label={label+' '+p.summary} aria-pressed={p.my_vote===value} onClick={()=>onVote?.(p,p.my_vote===value?0:value)}><Icon size={15}/>{count||0}</button>:<a key={value} className="vote-button" href={signInUrl(path)} aria-label={'Sign in to vote '+(value===1?'up':'down')}><Icon size={15}/>{count||0}</a>
  })}</div><small>{ratio===null?'No votes':Math.round(ratio*100)+'% positive'}</small></div>;
 }
 export function ContributionsTable({items,me,onVote,busyId,showAll=false}){
- const [search,setSearch]=useState(''),[status,setStatus]=useState(showAll?'active':'pending'),[game,setGame]=useState(''),[kind,setKind]=useState(''),[sort,setSort]=useState('ratio');
+ const [search,setSearch]=useState(''),[status,setStatus]=useState(showAll?'active':'all'),[game,setGame]=useState(''),[kind,setKind]=useState(''),[sort,setSort]=useState('ratio');
  const games=[...new Map(items.map(i=>[i.game_id,i.game_title])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
  const kinds=[...new Set(items.map(i=>i.kind))];
  const filtered=rankedContributions(items,{sort,status,game,kind,search});
  return <div className="contribution-table-panel">
-  <div className="contribution-toolbar"><label>Search<input type="search" placeholder="Search contributions…" value={search} onChange={e=>setSearch(e.target.value)}/></label><label>Game<select value={game} onChange={e=>setGame(e.target.value)}><option value="">All games</option>{games.map(([id,title])=><option key={id} value={id}>{title||id}</option>)}</select></label><label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="">All types</option>{kinds.map(k=><option value={k} key={k}>{kindLabel[k]||k}</option>)}</select></label>{showAll&&<label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="active">Active & failed</option><option value="pending">Awaiting review</option><option value="all">All states</option>{[...new Set(items.map(i=>i.status))].filter(s=>!['pending','review'].includes(s)).map(s=><option key={s} value={s}>{statusLabel[s]||s}</option>)}</select></label>}<label>Order<select value={sort} onChange={e=>setSort(e.target.value)}><option value="ratio">Approval ratio</option><option value="newest">Newest first</option></select></label></div>
+  <div className="contribution-toolbar"><label>Search<input type="search" placeholder="Search contributions…" value={search} onChange={e=>setSearch(e.target.value)}/></label><label>Game<select value={game} onChange={e=>setGame(e.target.value)}><option value="">All games</option>{games.map(([id,title])=><option key={id} value={id}>{title||id}</option>)}</select></label><label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="">All types</option>{kinds.map(k=><option value={k} key={k}>{kindLabel[k]||k}</option>)}</select></label>{showAll&&<label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="active">Active & failed</option><option value="pending">Awaiting review</option><option value="all">All states</option>{[...new Set(items.map(reviewState))].filter(s=>!['pending','review'].includes(s)).map(s=><option key={s} value={s}>{statusLabel[s]||s}</option>)}</select></label>}<label>Order<select value={sort} onChange={e=>setSort(e.target.value)}><option value="ratio">Approval ratio</option><option value="newest">Newest first</option></select></label></div>
   <div className="contribution-count" role="status">{filtered.length} of {items.length} contributions</div>
   <div className="contribution-table-scroll" role="region" aria-label="Community contributions" tabIndex={0}><table className="contribution-table"><thead><tr><th scope="col">Contribution</th><th scope="col">Game</th><th scope="col">Community vote</th><th scope="col">AI judge</th><th scope="col">Status</th><th scope="col">Submitted</th><th scope="col">Review</th></tr></thead><tbody>{filtered.map(p=>{
    const href=p.adminJob?'/community/review?job='+encodeURIComponent(p.id):'/contributions?id='+encodeURIComponent(p.id),assessment=p.ai_assessment;
-   const state=p.kind==='edit'&&p.status==='pending'&&p.current_revision!=null&&Number(p.current_revision)!==Number(p.base_revision)?'stale':p.status;
+   const state=reviewState(p);
    return <tr key={(p.adminJob?'job:':'proposal:')+p.id}><td><a className="contribution-title" href={href}>{p.summary||kindLabel[p.kind]||p.kind}</a><small>{kindLabel[p.kind]||p.kind}{p.path?' · '+p.path:''}{p.author?' · '+p.author:''}</small></td><td>{p.game_title}</td><td><VoteButtons item={p} me={me} onVote={onVote} busy={busyId===p.id}/></td><td><span className={'contribution-safety '+(assessment?.safety||'unknown')}>{assessment?(assessment.safety||'unknown').replaceAll('_',' '):'Pending'}</span><small>{assessment?.recommendation?'Recommendation: '+assessment.recommendation.replaceAll('_',' '):'Not assessed'}</small></td><td><span className={'status '+state}>{statusLabel[state]||state}</span>{p.status==='failed'&&p.error&&<small className="error">{p.error}</small>}{p.publication_status&&<small>GitHub: {p.publication_status}{p.pr_number?' · #'+p.pr_number:''}</small>}</td><td>{new Date(p.created_at).toLocaleDateString()}</td><td><a className={'contribution-review-link '+(me?.admin&&['pending','review'].includes(state)?'is-admin':'')} href={href}>{me?.admin&&['pending','review'].includes(state)?'Review':'View'} <GitPullRequest size={14}/></a></td></tr>;
   })}</tbody></table>{!filtered.length&&<p className="contribution-empty muted">No matching contributions.</p>}</div>
  </div>;
