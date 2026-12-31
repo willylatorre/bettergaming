@@ -1,7 +1,7 @@
 import {isNativeApp} from './native-api.mjs';
 import {beginPerf,finishPerf} from './performance.mjs';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
-import {MessagesSquare,Database,Settings,LogOut,Plus,BookOpen,CheckCircle2,ArrowRight,ShieldCheck,Menu,LoaderCircle,Globe,GitPullRequest,Lock} from 'lucide-react';
+import {MessagesSquare,Database,Settings,LogOut,Plus,BookOpen,CheckCircle2,ArrowRight,ShieldCheck,Menu,LoaderCircle,Globe,GitPullRequest,Lock,PanelLeftOpen,PanelLeftClose} from 'lucide-react';
 import {GameLogo} from './game-logo.jsx';
 import {matchingCommunityGame} from '../server/game-identity.mjs';
 import {Mark} from './mark.jsx';
@@ -25,19 +25,44 @@ function Login({onLogin}){const[email,setEmail]=useState(''),[password,setPasswo
 function Consent(){const[err,setErr]=useState('');async function answer(accept){try{const result=await api('/api/auth/oauth2/consent',{accept,oauth_query:location.search.slice(1)});const url=result.url||result.redirectURI||result.redirect_uri;if(url)location.href=url;else setErr('Authorization completed. Return to your client.');}catch(e){setErr(e.message)}}return <div className="auth-page"><div className="auth-box"><Brand/><h1>Connect an AI client</h1><p>Allow this client to read game knowledge through MCP? Your chat history, player memory and admin access are not shared.</p><div className="scope"><BookOpen size={18}/> Read-only game knowledge</div><p className="muted">Requested client: {new URLSearchParams(location.search).get("client_id")||"Unknown"}</p>{err&&<div className="error">{err}</div>}<button className="primary" onClick={()=>answer(true)}>Allow access</button><button className="secondary" onClick={()=>answer(false)}>Deny</button></div></div>}
 const gameNavViews=[['chat','Conversation',MessagesSquare],['knowledge','Knowledge',Database],['memory','Player memory',BookOpen]];
 const scopeText=g=>g.scope==='local'?'Private game':g.publication==='pending'?'Awaiting review':'Community game';
-function WorkspaceNavigation({game,games,view,go,select,prefetch,add,promote,communityMatch,me,signOut}){
- return <div className="workspace-navigation">
-  <Brand/>
-  {game?<div className="workspace-current"><span className="workspace-label">Current game</span><div className="workspace-current-game"><GameLogo game={game}/><div><strong>{game.title}</strong><small>{scopeText(game)}</small></div></div><nav aria-label={game.title+' workspace'}>{gameNavViews.map(([id,label,Icon])=><button key={id} className={'nav '+(view===id?'active':'')} aria-current={view===id?'page':undefined} onPointerEnter={()=>viewIntent(id)} onFocus={()=>viewIntent(id)} onClick={()=>go(id)}><Icon size={18}/>{label}</button>)}</nav>{game.scope==='local'&&<button className="nav workspace-promote" onPointerEnter={()=>viewIntent('add')} onFocus={()=>viewIntent('add')} onClick={promote}><Globe size={17}/> {communityMatch?'Community version':'Submit to community'}</button>}</div>:<p className="muted workspace-no-game">Choose a game to start a conversation.</p>}
+function WorkspaceNavigation({game,games,view,go,select,prefetch,add,promote,communityMatch,me,signOut,desktop,collapsed,toggle}){
+ const [hint,setHint]=useState(null);
+ function showHint(event){
+  if(!collapsed)return;
+  const control=event.target.closest('button,a');
+  if(!control)return;
+  const rect=control.getBoundingClientRect();
+  setHint({label:control.getAttribute('aria-label'),top:Math.max(36,Math.min(window.innerHeight-36,rect.top+rect.height/2))});
+ }
+ const hideHint=()=>setHint(null);
+ const ToggleIcon=collapsed?PanelLeftOpen:PanelLeftClose;
+ return <div className="workspace-navigation" onFocus={showHint} onBlur={hideHint}
+  onPointerOver={showHint} onPointerOut={hideHint} onScroll={hideHint}
+  onKeyDown={event=>{if(event.key==='Escape')hideHint()}}>
+  {desktop?<div className="sidebar-heading">
+   {!collapsed&&<Brand/>}
+   <button className="workspace-icon-button" aria-label={collapsed?'Expand sidebar':'Collapse sidebar'}
+    aria-expanded={!collapsed} onClick={()=>{hideHint();toggle()}}><ToggleIcon size={18}/></button>
+  </div>:<Brand/>}
+  {collapsed&&hint&&<span className="sidebar-hint" aria-hidden="true" style={{top:hint.top}}>{hint.label}</span>}
+  {game?<div className="workspace-current"><span className="workspace-label">Current game</span><div className="workspace-current-game"><GameLogo game={game}/><div><strong>{game.title}</strong><small>{scopeText(game)}</small></div></div><nav aria-label={game.title+' workspace'}>{gameNavViews.map(([id,label,Icon])=><button aria-label={label} key={id} className={'nav '+(view===id?'active':'')} aria-current={view===id?'page':undefined} onPointerEnter={()=>viewIntent(id)} onFocus={()=>viewIntent(id)} onClick={()=>go(id)}><Icon size={18}/><span>{label}</span></button>)}</nav>{game.scope==='local'&&<button aria-label={communityMatch?'Community version':'Submit to community'} className="nav workspace-promote" onPointerEnter={()=>viewIntent('add')} onFocus={()=>viewIntent('add')} onClick={promote}><Globe size={17}/><span>{communityMatch?'Community version':'Submit to community'}</span></button>}</div>:<p className="muted workspace-no-game">Choose a game to start a conversation.</p>}
   <div className="workspace-games"><div className="workspace-section-title"><span>Your games</span><button className="workspace-icon-button" aria-label="Add game" onPointerEnter={()=>viewIntent('add')} onFocus={()=>viewIntent('add')} onClick={add}><Plus size={18}/></button></div>
-   {games.map(g=><button className={'game-nav '+(g.id===game?.id?'selected':'')} key={g.id} aria-pressed={g.id===game?.id} onPointerEnter={()=>prefetch(g.id)} onFocus={()=>prefetch(g.id)} onClick={()=>select(g.id)}><GameLogo game={g}/><span className="workspace-game-title">{g.title}<small>{g.scope==='local'?'Private':g.publication==='pending'?'Pending review':'Community'}</small></span>{g.id===game?.id&&<CheckCircle2 size={16} className="workspace-game-check"/>}</button>)}
+   {games.map(g=><button className={'game-nav '+(g.id===game?.id?'selected':'')} key={g.id} aria-label={g.title+' · '+scopeText(g)} aria-pressed={g.id===game?.id} onPointerEnter={()=>prefetch(g.id)} onFocus={()=>prefetch(g.id)} onClick={()=>select(g.id)}><GameLogo game={g}/><span className="workspace-game-title">{g.title}<small>{g.scope==='local'?'Private':g.publication==='pending'?'Pending review':'Community'}</small></span>{g.id===game?.id&&<CheckCircle2 size={16} className="workspace-game-check"/>}</button>)}
    {!games.length&&<p className="muted workspace-no-game">Your library is empty.</p>}
   </div>
-  <div className="workspace-global"><span className="workspace-label">BetterGaming</span><a className="nav" href="/games"><Globe size={18}/> Browse community</a><a className="nav" href="/contributions"><GitPullRequest size={18}/> Contributions</a>{me.admin&&<button className={'nav '+(view==='review'?'active':'')} onPointerEnter={()=>viewIntent('review')} onFocus={()=>viewIntent('review')} onClick={()=>go('review')}><GitPullRequest size={18}/> Community review</button>}<button className={'nav '+(view==='settings'?'active':'')} onPointerEnter={()=>viewIntent('settings')} onFocus={()=>viewIntent('settings')} onClick={()=>go('settings')}><Settings size={18}/> Settings</button></div>
+  <div className="workspace-global"><span className="workspace-label">BetterGaming</span><a aria-label="Browse community" className="nav" href="/games"><Globe size={18}/><span>Browse community</span></a><a aria-label="Contributions" className="nav" href="/contributions"><GitPullRequest size={18}/><span>Contributions</span></a>{me.admin&&<button aria-label="Community review" className={'nav '+(view==='review'?'active':'')} onPointerEnter={()=>viewIntent('review')} onFocus={()=>viewIntent('review')} onClick={()=>go('review')}><GitPullRequest size={18}/><span>Community review</span></button>}<button aria-label="Settings" className={'nav '+(view==='settings'?'active':'')} onPointerEnter={()=>viewIntent('settings')} onFocus={()=>viewIntent('settings')} onClick={()=>go('settings')}><Settings size={18}/><span>Settings</span></button></div>
   <div className="account"><span className="avatar">{me.email[0].toUpperCase()}</span><div><strong>{me.username||me.email.split('@')[0]}</strong><small>Private workspace</small></div><button title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut size={17}/></button></div>
  </div>
 }
+const sidebarKey='bettergaming.sidebar.collapsed';
 export function App(){
+ const [collapsed,setCollapsed]=useState(()=>{
+  try{return localStorage.getItem(sidebarKey)==='1'}catch{return false}
+ });
+ function toggleSidebar(){
+  setCollapsed(!collapsed);
+  try{localStorage.setItem(sidebarKey,collapsed?'0':'1')}catch{/* Storage may be disabled. */}
+ }
  const [me,setMe]=useState(undefined),[entitlement,setEntitlement]=useState(null),[games,setGames]=useState([]),[loaded,setLoaded]=useState(false),[route,setRoute]=useState(location.pathname+location.search),[states,setStates]=useState({}),[stateErrors,setStateErrors]=useState({}),[toast,setToast]=useState(''),[sidebar,setSidebar]=useState(false),[adding,setAdding]=useState(false),[visitedChats,setVisitedChats]=useState(()=>new Set());
  const [cache]=useState(()=>createWorkspaceCache()),session=useRef(null),messageRequests=useRef(new Map()),toastTimer=useRef(null),navPerf=useRef(null);
  const compact=useSmallViewport('(max-width: 900px)');
@@ -137,10 +162,10 @@ export function App(){
  if(!me)return <><Login onLogin={bootstrap}/><a className="public-browse" href="/games">Browse community games</a></>;
  if(routeForPath(location.pathname)==='consent')return <Consent/>;
  if(routeForPath(location.pathname)==='sign-in')return <div className="auth-page"><LoaderCircle className="spin"/></div>;
- const blocked=entitlement?.enforced&&!entitlement.active,gameView=['chat','knowledge','memory'].includes(view),showChat=gameView&&view==='chat'&&!adding&&!blocked,nav=<WorkspaceNavigation game={game} games={library} view={view} go={go} select={id=>go(gameView?view:'chat',id)} prefetch={prefetch} add={add} promote={promote} communityMatch={game?.scope==='local'?matchingCommunityGame(games,game.title):null} me={me} signOut={signOut}/>;
+ const blocked=entitlement?.enforced&&!entitlement.active,gameView=['chat','knowledge','memory'].includes(view),showChat=gameView&&view==='chat'&&!adding&&!blocked,nav=<WorkspaceNavigation desktop={!compact} collapsed={!compact&&collapsed} toggle={toggleSidebar} game={game} games={library} view={view} go={go} select={id=>go(gameView?view:'chat',id)} prefetch={prefetch} add={add} promote={promote} communityMatch={game?.scope==='local'?matchingCommunityGame(games,game.title):null} me={me} signOut={signOut}/>;
  const title=view==='settings'?'Settings':view==='review'?'Community review':gameNavViews.find(([id])=>id===view)?.[1]||'Conversation';
  return <div className="app workspace-app">
-  {!compact&&<aside className="workspace-sidebar" aria-label="Workspace navigation">{nav}</aside>}
+  {!compact&&<aside className={collapsed?"workspace-sidebar is-collapsed":"workspace-sidebar"} aria-label="Workspace navigation">{nav}</aside>}
   <main>
    <header className="workspace-header">
     {compact&&<ViewBoundary><React.Suspense fallback={<button className="workspace-menu-trigger" disabled aria-busy="true"><Menu size={20}/><span className="workspace-menu-label">Menu</span></button>}><NavigationDrawer open={sidebar} onOpenChange={setSidebar} title="Workspace" trigger={<><Menu size={20}/><span className="workspace-menu-label">Menu</span></>} triggerClassName="workspace-menu-trigger">{nav}</NavigationDrawer></React.Suspense></ViewBoundary>}
