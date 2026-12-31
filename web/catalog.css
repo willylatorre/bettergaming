@@ -57,3 +57,16 @@
 .game-add-form .game-add-confirm{display:flex;align-items:flex-start;gap:10px;line-height:1.5}
 .game-add-confirm input[type=checkbox]{width:18px;height:18px;flex:none;margin:2px 0 0;accent-color:var(--lime)}
 @media(max-width:600px){.game-add-form .scope-options{grid-template-columns:1fr}.game-add-missing button{width:100%}.game-add-preview>button{width:100%}}
+
+.catalog-loading { color: var(--bg-soft); font-size: 14px; }
+.catalog-placeholder {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--bg-line);
+}
+.catalog-placeholder > i { width: 52px; height: 52px; }
+.catalog-placeholder > div { flex: 1; display: grid; gap: var(--space-2); }
+.catalog-placeholder .skeleton:first-child:not(i) { width: min(45%, 14rem); height: 15px; }
+.catalog-placeholder .skeleton:last-child { width: min(90%, 32rem); height: 11px; }

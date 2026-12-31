@@ -1,0 +1,94 @@
+:root {
+  --font-ui: Inter, ui-sans-serif, system-ui, sans-serif;
+  --lime: #c5fa72;
+  --accent-hover: #d6ff9a;
+  --accent-ink: #18210f;
+  --muted: #a1a9b5;
+  --border: #30353e;
+  --surface: #191c22;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --radius-control: 9px;
+  --radius-panel: 14px;
+  --feedback-duration: 140ms;
+  font: 15px var(--font-ui);
+  font-synthesis: none;
+  color-scheme: dark;
+  color: #e8ebee;
+  background: #101216;
+}
+
+:is(a,button,input,textarea,select,summary,[tabindex]):focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 3px;
+}
+
+.primary, .secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 10px var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.primary, .bg-landing a.primary {
+  background: var(--lime);
+  color: var(--accent-ink);
+}
+.secondary, .bg-landing a.secondary {
+  background: #22262d;
+  border-color: #414751;
+  color: #e0e4e9;
+}
+@media (hover:hover) {
+  .primary:not(:disabled):hover { background: var(--accent-hover); }
+  .secondary:not(:disabled):hover { background: #2c3139; border-color: #656d79; }
+}
+
+.toast {
+  position: fixed;
+  z-index: 5;
+  bottom: calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
+  right: var(--space-4);
+  max-width: min(26rem, calc(100vw - 2 * var(--space-4)));
+  overflow-wrap: anywhere;
+  border: 1px solid #485341;
+  border-radius: var(--radius-panel);
+  background: #20271f;
+  color: #eef5e8;
+  box-shadow: 0 8px 28px #0004;
+  padding: var(--space-3) var(--space-4);
+  font-size: 14px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+.skeleton {
+  background: #ffffff12;
+  border-radius: var(--radius-control);
+}
+@media (prefers-reduced-motion:no-preference) {
+  :is(.primary,.secondary,.bg-button,.nav,.game-nav) {
+    transition: background-color var(--feedback-duration), color var(--feedback-duration),
+      border-color var(--feedback-duration), transform var(--feedback-duration) ease-out;
+  }
+  :is(.primary,.secondary,.bg-button):not(:disabled):active { transform: translateY(1px); }
+  .toast { animation: toast-in 180ms ease-out; }
+  .skeleton { animation: skeleton-pulse 1.5s ease-in-out infinite alternate; }
+}
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes skeleton-pulse { to { opacity: .45; } }
+@media (prefers-reduced-motion:reduce) {
+  svg.spin { animation: none; }
+}
+
+.composer:focus-within {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
