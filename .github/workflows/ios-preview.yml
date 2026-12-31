@@ -1,13 +1,6 @@
 name: iOS preview
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'mobile/**'
-      - 'vite.config.js'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/ios-preview.yml'
 permissions:
   contents: read
 concurrency:
