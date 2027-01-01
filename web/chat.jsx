@@ -4,7 +4,7 @@ import {Gamepad2,ArrowUp,ArrowRight,ArrowDown,LoaderCircle,Square,ImagePlus,Mic,
 import {useChat} from '@ai-sdk/react';
 import {DefaultChatTransport} from 'ai';
 import {lazyView,ViewBoundary} from './lazy-view.jsx';
-import {MessageActions} from './message-actions.jsx';
+import {CopyMessage,MessageActions} from './message-actions.jsx';
 import {Mark} from './mark.jsx';
 import {ChatWelcome} from './chat-welcome.jsx';
 import {LiveSources} from './live-sources.jsx';
@@ -25,20 +25,26 @@ const EMPTY_SET=new Set();
 
 // The SDK replaces only the active message while streaming. Completed rows
 // keep stable text and UI props, even if source state changes.
-function ActivityDetails({message,title,busy}){
- const steps=activitySteps(message);
+function ActivityDetails({message,title,busy,steps}){
  if(!steps.length&&!busy)return null;
  return <details className="chat-research" open={busy||undefined}>
-  <summary><span className="research-indicator">{busy?<LoaderCircle size={14} className="spin"/>:<Check size={14}/>}</span><span role={busy?'status':undefined}>{busy?chatActivity(message,title):'Research activity · '+steps.length+' '+(steps.length===1?'lookup':'lookups')}</span><ChevronDown size={14} className="research-chevron"/></summary>
+  <summary><span className="research-indicator">{busy?<LoaderCircle size={14} className="spin"/>:<Check size={14}/>}</span><span role={busy?'status':undefined}>{busy?chatActivity(message,title):'Research · '+steps.length+' '+(steps.length===1?'lookup':'lookups')}</span><ChevronDown size={14} className="research-chevron"/></summary>
   {steps.length>0&&<ol>{steps.map(step=><li key={step.id}><span className={'research-state '+step.state}>{step.state==='running'?<LoaderCircle size={13} className="spin"/>:step.state==='done'?<Check size={13}/>:<AlertCircle size={13}/>}</span><span>{activityLabel(step,title)}{step.state==='error'?' · unavailable':step.state==='done'&&Number.isSafeInteger(step.count)?' · '+step.count+' found':''}</span></li>)}</ol>}
  </details>;
 }
-const MessageRow=memo(function MessageRow({message,title,gameId,text,role,ui,sources,saved,pendingSources,canSave,scope,onSave,busy,active,onSend}){
- const files=message.role==='user'?message.parts.filter(p=>p.type==='file'&&imageDataType(p.url)):[];
- return <div className={'message '+role}>{role==='assistant'&&<div className="assistant-avatar" aria-label="BetterGaming"><Mark/></div>}<div className="message-body">
- {role==='assistant'&&<ActivityDetails message={message} title={title} busy={active}/>}
- {files.length>0&&<div className="chat-message-images">{files.map((file,i)=><img key={i} src={file.url} alt={'Attached screenshot '+(i+1)}/>)}</div>}
- {text.trim()&&<MessageMarkdown>{text}</MessageMarkdown>}<Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}{text.trim()&&<MessageActions text={text} role={role} busy={busy} onSend={question=>onSend(question,files.map(file=>file.url))}/>}</div></div>;
+const MessageRow=memo(function MessageRow({message,title,gameId,text,role,ui,sources,saved,pendingSources,canSave,scope,onSave,busy,active,onSend,notify}){
+ const user=role==='user',hasText=!!text.trim(),files=user?message.parts.filter(p=>p.type==='file'&&imageDataType(p.url)):[];
+ const steps=user?[]:activitySteps(message),hasActivity=!user&&(active||steps.length>0),canCopy=!user&&!active&&hasText;
+ return <div className={'message '+role} role="group" aria-label={user?'Your message':'BetterGaming response'}>
+  {user&&hasText&&<MessageActions text={text} busy={busy} notify={notify} onSend={question=>onSend(question,files.map(file=>file.url))}/>}
+  {!user&&<div className="assistant-avatar" aria-hidden="true"><Mark/></div>}
+  <div className="message-body">
+   {hasActivity?<div className="assistant-message-meta"><ActivityDetails message={message} title={title} busy={active} steps={steps}/>{canCopy&&<CopyMessage text={text} notify={notify}/>}</div>:canCopy&&<CopyMessage text={text} notify={notify} className="message-copy-float"/>}
+   {files.length>0&&<div className="chat-message-images">{files.map((file,i)=><img key={i} src={file.url} alt={'Attached screenshot '+(i+1)}/>)}</div>}
+   {hasText&&<div className="message-prose"><MessageMarkdown>{text}</MessageMarkdown></div>}
+   <Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}
+  </div>
+ </div>;
 });
 
 // Only the composer subscribes to the draft. Typing cannot render the transcript.
@@ -120,7 +126,7 @@ const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,re
  </div>;
 });
 
-const Transcript=memo(function Transcript({title,scope,game,progress,messages,saved,pendingSources,canSave,onSave,onSend,busy,blocked,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
+const Transcript=memo(function Transcript({title,scope,game,progress,messages,saved,pendingSources,canSave,onSave,onSend,notify,busy,blocked,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
  const scroll=useRef(null),content=useRef(null),position=useRef(0),seenSend=useRef(sendVersion),prepend=useRef(null);
  const [detached,setDetached]=useState(()=>!follow.current);
  const pin=()=>{const el=scroll.current;if(el){el.scrollTop=el.scrollHeight;position.current=el.scrollTop;}};
@@ -165,8 +171,8 @@ const Transcript=memo(function Transcript({title,scope,game,progress,messages,sa
   const sources=m.parts.find(p=>p.type==='data-sources')?.data,text=chatMessageText(m),ui=m.parts.find(p=>p.type==='data-ui')?.data;
   const active=busy&&m===messages.at(-1)&&m.role==='assistant';
   if(m.role==='assistant'&&!text.trim()&&!ui&&!sources?.length&&!active&&!activitySteps(m).length)return null;
-  return <MessageRow key={m.id} message={m} gameId={game.id} title={title} active={active} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave} busy={busy||blocked} onSend={onSend}/>;
- })}{busy&&messages.at(-1)?.role!=='assistant'&&<div className="activity" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" aria-hidden="true"/>{chatActivity(messages.at(-1),title)}</div>}</div>}</div></div>{detached&&messages.length>0&&<div className="chat-jump-wrap"><button type="button" className="chat-jump" onClick={jumpToLatest}><ArrowDown size={16} aria-hidden="true"/>Jump to latest</button></div>}</div>;
+  return <MessageRow key={m.id} message={m} gameId={game.id} title={title} active={active} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave} busy={busy||blocked} onSend={onSend} notify={notify}/>;
+ })}{busy&&messages.at(-1)?.role!=='assistant'&&<div className="activity" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" aria-hidden="true"/>{chatActivity(messages.at(-1),title)}</div>}</div>}</div></div>{detached&&messages.length>0&&<div className="chat-jump-wrap"><button type="button" className="chat-jump" onClick={jumpToLatest} aria-label="Jump to latest" title="Jump to latest"><ArrowDown size={19} aria-hidden="true"/><span>Jump to latest</span></button></div>}</div>;
 });
 
 export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,sessionEpoch,notify,canSave,visible,onVisibleReady}){
@@ -278,5 +284,5 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
  const discard=()=>{setRecovery(null);clearError();};
  // Keep the SDK controller subscribed outside Activity. Hidden presentation
  // trees preserve drafts and checklist state but don't run layout effects.
- return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript game={game} progress={state.progress} title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} busy={busy} blocked={awaitingConfirmation||Boolean(recovery)} follow={follow} sendVersion={sendVersion} hasOlder={Boolean(state.nextBefore)} loadingOlder={loadingOlder} onLoadOlder={loadOlder}/><Composer title={game.title} busy={busy} blocked={awaitingConfirmation||Boolean(recovery)} error={error} onSend={send} onStop={stop} recovery={recovery} onRetry={retry} onDiscard={discard}/></Activity></div>;
+ return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript game={game} progress={state.progress} title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} notify={notify} busy={busy} blocked={awaitingConfirmation||Boolean(recovery)} follow={follow} sendVersion={sendVersion} hasOlder={Boolean(state.nextBefore)} loadingOlder={loadingOlder} onLoadOlder={loadOlder}/><Composer title={game.title} busy={busy} blocked={awaitingConfirmation||Boolean(recovery)} error={error} onSend={send} onStop={stop} recovery={recovery} onRetry={retry} onDiscard={discard}/></Activity></div>;
 });

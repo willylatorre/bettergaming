@@ -1,10 +1,23 @@
-.message-actions{margin-top:10px;font-size:12px;color:var(--muted)}
-.message-action-buttons{display:flex;flex-wrap:wrap;gap:6px}
-.message-action-buttons button{background:transparent;border:1px solid transparent;border-radius:6px;padding:7px 10px;color:var(--muted);font-size:12px;min-height:34px}
-.message-action-buttons button:enabled:hover{color:var(--lime);background:var(--surface);border-color:var(--border)}
-.message-actions>span{display:block;margin-top:6px}
-.message-actions form{margin-top:12px;padding:14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-panel)}
-.message-actions textarea{min-height:90px}
-.message-actions form p{margin:10px 0}
-.message-actions form button{margin:4px 6px 0 0}
-@media(pointer:coarse){.message-action-buttons button{min-height:44px}}
+/* Message affordances are icon-only; actions never enlarge a question bubble. */
+.message-actions{flex:none;align-self:flex-start}
+.message-action-trigger{display:grid;place-items:center;width:36px;height:36px;flex:none;padding:0;border:0;border-radius:10px;color:var(--muted);background:transparent;cursor:pointer}
+.message-action-trigger:focus-visible,.message-action-trigger[aria-expanded=true]{color:#e8ebee;background:#ffffff0d}
+@media(hover:hover) and (pointer:fine){
+ .message-action-trigger{opacity:0}
+ .message:hover .message-action-trigger,.message:focus-within .message-action-trigger,.message-action-trigger[aria-expanded=true],.message-action-trigger:focus-visible{opacity:1}
+ .message-action-trigger:hover{color:var(--lime);background:#ffffff0d}
+}
+@media(pointer:coarse),(max-width:760px){
+ .message-action-trigger{width:44px;height:44px}
+}
+.message-action-popover{width:min(200px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;margin:0;padding:5px;background:#20242a;border:1px solid #ffffff18;border-radius:13px;color:#e8ebee;box-shadow:0 12px 30px #0007;z-index:120}
+.message-action-popover[data-closed]{display:none}
+.message-action-options{display:grid;gap:2px}
+.message-action-options>button{display:flex;align-items:center;gap:10px;text-align:left;width:100%;min-height:44px;padding:9px 11px;border:0;border-radius:8px;background:transparent;color:inherit;font-size:13px;font-weight:500}
+.message-action-options>button>svg{flex:none;color:var(--muted)}
+.message-action-options>button:not(:disabled):is(:hover,:focus-visible){background:#ffffff0b;color:var(--lime)}
+.message-action-popover.editing{width:min(320px,calc(100vw - 24px));padding:14px}
+.message-edit-title{font-size:15px;font-weight:650;margin:0 0 8px}
+.message-action-popover textarea{min-height:90px;max-height:30dvh;resize:vertical;font-size:16px}
+.message-action-popover form p{font-size:12px;color:var(--muted);margin:8px 0}
+.message-edit-footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px}
