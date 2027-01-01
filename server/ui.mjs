@@ -124,5 +124,7 @@ export function splitAnswer(text){
 // Keep widget-only answers meaningful to the next model turn and background jobs.
 export function answerContext(content,ui){
  const prose=content?.trim()||'';
- return ui?[prose,'Gameplay UI: '+JSON.stringify(ui).slice(0,4000)].filter(Boolean).join('\n'):prose;
+ if(!ui)return prose;
+ const widget=JSON.stringify(ui).slice(0,4000);
+ return prose?prose+'\nGameplay UI: '+widget:widget;
 }
