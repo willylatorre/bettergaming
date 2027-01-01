@@ -10,7 +10,7 @@ import {lazyView,ViewBoundary,preloadOnIntent} from './lazy-view.jsx';
 import {routeForPath,postLoginDestination} from './routes.mjs';
 import {api} from './api.mjs';
 import {workspaceLocation,workspaceHref,libraryGames,selectedGame,gameStateFor,createWorkspaceCache,mergeHistoryPage} from './workspace.mjs';
-import {useSmallViewport} from './viewport.mjs';
+import {useSmallViewport,useWorkspaceViewport} from './viewport.mjs';
 import './navigation.css';
 const NavigationDrawer=lazyView(()=>import('./navigation-drawer.jsx'),'NavigationDrawer');
 const Chat=lazyView(()=>import('./chat.jsx'),'Chat');
@@ -66,6 +66,8 @@ export function App(){
  }
  const [me,setMe]=useState(undefined),[entitlement,setEntitlement]=useState(null),[games,setGames]=useState([]),[loaded,setLoaded]=useState(false),[route,setRoute]=useState(location.pathname+location.search),[states,setStates]=useState({}),[stateErrors,setStateErrors]=useState({}),[toast,setToast]=useState(''),[sidebar,setSidebar]=useState(false),[adding,setAdding]=useState(false),[visitedChats,setVisitedChats]=useState(()=>new Set());
  const [cache]=useState(()=>createWorkspaceCache()),session=useRef(null),messageRequests=useRef(new Map()),toastTimer=useRef(null),navPerf=useRef(null);
+ const workspace=useRef(null);
+ useWorkspaceViewport(workspace,Boolean(me));
  const compact=useSmallViewport('(max-width: 900px)');
  const selection=workspaceLocation(route),library=libraryGames(games),game=selectedGame(games,selection.game),active=game?.id||'',view=selection.view==='review'&&!me?.admin?'chat':selection.view,state=gameStateFor(states,active);
  const notify=useCallback(m=>{setToast(m);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),4500)},[]);
@@ -188,7 +190,7 @@ export function App(){
  if(routeForPath(location.pathname)==='sign-in')return <div className="auth-page"><LoaderCircle className="spin"/></div>;
  const blocked=entitlement?.enforced&&!entitlement.active,gameView=['chat','knowledge','memory'].includes(view),showChat=gameView&&view==='chat'&&!adding&&!blocked,nav=<WorkspaceNavigation desktop={!compact} collapsed={!compact&&collapsed} toggle={toggleSidebar} game={game} games={library} view={view} go={go} select={id=>go(gameView?view:'chat',id)} prefetch={prefetch} add={add} promote={promote} communityMatch={game?.scope==='local'?matchingCommunityGame(games,game.title):null} me={me} signOut={signOut}/>;
  const title=view==='settings'?'Settings':view==='review'?'Community review':gameNavViews.find(([id])=>id===view)?.[1]||'Conversation';
- return <div className="app workspace-app">
+ return <div className="app workspace-app" ref={workspace}>
   {!compact&&<aside className={collapsed?"workspace-sidebar is-collapsed":"workspace-sidebar"} aria-label="Workspace navigation">{nav}</aside>}
   <main>
    <header className={'workspace-header'+(showChat&&state?' workspace-header-chat':'')}>
