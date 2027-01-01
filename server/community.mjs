@@ -1,3 +1,4 @@
+import {fetchSummaryPage} from './summary-page.mjs';
 import {communityGitEnabled,gitBacked,gitDocument,documentFor,gitLinkManifest,gitLinksFor,linksFor} from './community-git.mjs';
 import {gameIdentity,gameSlug,matchingCommunityGame} from './game-identity.mjs';
 import {editLinks} from './community-links.mjs';
@@ -227,7 +228,7 @@ export async function submitProposal(player,gameId,input){
  }
  return result.duplicate?{id:result.id,status:result.status,duplicate:true}:{id:result.id,status:result.status};
 }
-export async function listProposals({gameId=null,viewerId=null,includeAll=false,summaryOnly=false,id=null,sql=query}={}){
+export async function listProposals({gameId=null,viewerId=null,includeAll=false,summaryOnly=false,id=null,page=null,sql=query}={}){
  const values=[viewerId||null];
  let where="g.scope='community' AND g.publication='published'";
  if(!includeAll)where+=" AND kp.status='pending'";
@@ -247,9 +248,10 @@ export async function listProposals({gameId=null,viewerId=null,includeAll=false,
   ${revisionJoin}
   WHERE ${where}`;
  const order=summaryOnly?'CASE WHEN upvotes+downvotes=0 THEN -1 ELSE upvotes::float/(upvotes+downvotes) END DESC,upvotes+downvotes DESC,created_at DESC,id':'created_at DESC,id';
- const rows=(await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT 200',values)).rows;
+ const batch=page&&summaryOnly?await fetchSummaryPage(sql,projection,values,page,order,['summary','game_title','path','author']):null;
+ const rows=batch?.items??(await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT 200',values)).rows;
  if(git)for(const p of rows){const doc=gitDocument(p.game_id,p.path);p.current_revision=doc?.revision??null;if(!summaryOnly)p.current_markdown=doc?.markdown??null;if(!includeAll){delete p.publication_error;}}
- return rows;
+ return batch??rows;
 }
 export async function readProposal(id,viewer=null,sql=query){
  const rows=await listProposals({id,viewerId:viewer?.id,includeAll:viewer?.admin===true,sql});

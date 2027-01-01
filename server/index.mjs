@@ -1,3 +1,4 @@
+import {summaryPage,fetchSummaryPage} from './summary-page.mjs';
 import {nativeRequest} from './native-origin.mjs';
 import {listWorkspaceGames,workspaceGame,readWorkspaceState,readWorkspaceMemory,readMessagePage} from './workspace.mjs';
 import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,linksFor,gitCommit} from './community-git.mjs';
@@ -109,7 +110,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  }
  if(path==='/api/community/submissions'&&method==='GET'){
   const params=new URL(req.url,'http://localhost').searchParams,rawGame=params.get('game'),viewer=await getPlayer(req).catch(()=>null);
-  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null,includeAll:viewer?.admin===true&&params.get('all')==='1',summaryOnly:params.get('summary')==='1'}));
+  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null,includeAll:viewer?.admin===true&&params.get('all')==='1',summaryOnly:params.get('summary')==='1',page:summaryPage(params)}));
  }
  const publicProposal=path.match(/^\/api\/community\/submissions\/([a-f0-9-]{36})$/);
  if(publicProposal&&method==='GET')return json(res,200,await readProposal(publicProposal[1],await getPlayer(req).catch(()=>null)));
@@ -390,7 +391,17 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(path==='/api/admin/gaps'&&method==='GET')return json(res,200,(await query('SELECT * FROM knowledge_gaps WHERE player_id=$1 ORDER BY updated_at DESC LIMIT 100',[p.id])).rows);
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
   if(gap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,gap[1],p.id]);return json(res,200,{ok:true});}
-  if(path==='/api/admin/jobs'&&method==='GET'&&new URL(req.url,'http://localhost').searchParams.get('summary')==='1')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.created_at,j.error,j.payload->>'path' AS path,g.title,cp.status AS publication_status,cp.pr_number,cp.error AS publication_error,jsonb_build_object('summary',j.result->>'summary','path',j.result->>'path','evaluation',j.result->'evaluation') AS result FROM jobs j JOIN games g ON g.id=j.game_id LEFT JOIN community_publications cp ON cp.id=j.id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
+  if(path==='/api/admin/jobs'&&method==='GET'&&new URL(req.url,'http://localhost').searchParams.get('summary')==='1'){
+   const page=summaryPage(new URL(req.url,'http://localhost').searchParams);
+   const projection="SELECT j.id,j.game_id,j.kind,j.status,j.created_at,j.error,j.payload->>'path' AS path,g.title,cp.status AS publication_status,cp.pr_number,cp.error AS publication_error,jsonb_build_object('summary',j.result->>'summary','path',j.result->>'path','evaluation',j.result->'evaluation') AS result FROM jobs j JOIN games g ON g.id=j.game_id LEFT JOIN community_publications cp ON cp.id=j.id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub')";
+   const order="(status='review') DESC,created_at DESC,id";
+   if(page){
+    const game=new URL(req.url,'http://localhost').searchParams.get('game');
+    const values=game?[gameIdSchema.parse(game)]:[];
+    return json(res,200,await fetchSummaryPage(query,projection+(game?' AND j.game_id=$1':''),values,page,'created_at DESC,id',["result->>'summary'","title","coalesce(result->>'path',path)"]));
+   }
+   return json(res,200,(await query("SELECT * FROM ("+projection+") ranked ORDER BY "+order+" LIMIT 200")).rows);
+  }
   if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'url' AS url,j.result,j.error,j.created_at,j.reviewed_at,cp.status AS publication_status,cp.pr_number,cp.error AS publication_error,(j.payload->>'licenseGranted'='true') AS license_granted,g.title,g.publication,CASE WHEN j.kind='game' THEN g.logo ELSE '' END AS logo,p.email AS contributor FROM jobs j JOIN games g ON g.id=j.game_id JOIN players p ON p.id=j.player_id LEFT JOIN community_publications cp ON cp.id=j.id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
   if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true}));
   const publication=path.match(/^\/api\/admin\/publications\/([a-f0-9-]{36})$/);
