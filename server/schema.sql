@@ -249,6 +249,8 @@ CREATE TABLE IF NOT EXISTS knowledge_proposals (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE knowledge_proposals ADD COLUMN IF NOT EXISTS review_reason text NOT NULL DEFAULT '';
+ALTER TABLE knowledge_proposals ADD COLUMN IF NOT EXISTS revision_of uuid REFERENCES knowledge_proposals(id);
+CREATE UNIQUE INDEX IF NOT EXISTS knowledge_proposals_revision_of_idx ON knowledge_proposals(revision_of) WHERE revision_of IS NOT NULL;
 DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='knowledge_proposals'::regclass AND conname='knowledge_proposals_status_check' AND pg_get_constraintdef(oid) NOT LIKE '%changes_requested%') THEN
   ALTER TABLE knowledge_proposals DROP CONSTRAINT knowledge_proposals_status_check;
