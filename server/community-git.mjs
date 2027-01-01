@@ -102,9 +102,12 @@ export async function syncCommunityGit(transaction,{fetchRemote=true}={}){
   if((await git(['remote','get-url','origin'])).trim()!==remote)throw Error('Unexpected knowledge checkout origin');
   // Read Git objects rather than an editable worktree. No credentials, hooks, or remote calls on chat paths.
   if(fetchRemote)await git(['fetch','--no-tags','origin',communityGitBranch]);
-  const commit=(await git(['rev-parse','refs/remotes/origin/'+communityGitBranch])).trim();if(commit===current.commit)return commit;
-  const verified=current.commit||(await git(['rev-parse','--verify','refs/bettergaming/validated']).catch(()=>'' )).trim();
-  if(verified)await git(['merge-base','--is-ancestor',verified,commit]);
+  const commit=(await git(['rev-parse','refs/remotes/origin/'+communityGitBranch])).trim();
+  // Another replica may have validated a newer snapshot. Never allow an
+  // older in-memory commit to bypass the shared checkout's high-water mark.
+  const verified=(await git(['rev-parse','--verify','refs/bettergaming/validated']).catch(()=>'' )).trim();
+  for(const ancestor of new Set([current.commit,verified]))if(ancestor)await git(['merge-base','--is-ancestor',ancestor,commit]);
+  if(commit===current.commit)return commit;
   const candidate=await loadSnapshot(commit);
   // Keep the game lock through hub insertion so concurrent removal tombstones win.
   for(const game of candidate.games.values())await transaction(sql=>syncGameManifest(sql,candidate.links.has(game.id)?{...game,knowledgeHubs:[]}:game));

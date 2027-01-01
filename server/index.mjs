@@ -15,13 +15,14 @@ import { createChatStream } from './chat-stream.mjs';
 import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
 import { z } from 'zod';
-import { query,init,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
+import { db,query,init,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
 import { config,chat,listModels,transcribeVoice } from './model.mjs';
 import {MAX_VOICE_BYTES,voiceAudioType} from '../shared/chat-voice.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
-import {runBackground} from './background.mjs';
+import {createLifecycle} from './lifecycle.mjs';
+import {withDatabaseLock,STARTUP_LOCK} from './db-locks.mjs';
 import {memoryEmbeddingTick} from './memory-vector.mjs';
 import {persistChatCompletion,dispatchChatOutbox,getSourceStatus} from './chat-outbox.mjs';
 import {safeSourceUrl} from './source-fetch.mjs';
@@ -41,12 +42,20 @@ import {createGame,promoteLocalGame,getVisibleGame,getVisibleGameWithMembership,
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
-await init();
-await initAuth();
-if(communityGitEnabled()){const syncTimer=setInterval(()=>void runBackground('Knowledge Git sync failed; retaining last valid snapshot',syncKnowledge),60000);syncTimer.unref();const publishTimer=setInterval(()=>void runBackground('Publication tick failed',publicationTick),5000);publishTimer.unref();}
-const interval=setInterval(()=>{void runBackground('Memory worker tick failed',()=>workerTick('memory'));void runBackground('Knowledge worker tick failed',()=>workerTick('knowledge'));void runBackground('Chat outbox tick failed',dispatchChatOutbox);},1500);interval.unref();
-const embeddingInterval=setInterval(()=>void runBackground('Memory embedding tick failed',memoryEmbeddingTick),10000);embeddingInterval.unref();
-const rateCleanup=setInterval(()=>void runBackground('Rate limit cleanup failed',cleanRateLimits),15*60*1000);rateCleanup.unref();
+// Do not replace a healthy container until migrations, auth and knowledge
+// initialization have succeeded. Serialize startup against other replicas.
+await withDatabaseLock(STARTUP_LOCK,async()=>{await init();await initAuth();});
+if(process.env.NODE_ENV==='production'&&!(await stat(resolve('dist/index.html'))).isFile())throw Error('Missing production web build');
+const lifecycle=createLifecycle(db);
+if(communityGitEnabled()){
+ lifecycle.schedule('Knowledge Git sync failed; retaining last valid snapshot',syncKnowledge,60000);
+ lifecycle.schedule('Publication tick failed',publicationTick,5000);
+}
+lifecycle.schedule('Memory worker tick failed',()=>workerTick('memory'),1500);
+lifecycle.schedule('Knowledge worker tick failed',()=>workerTick('knowledge'),1500);
+lifecycle.schedule('Chat outbox tick failed',dispatchChatOutbox,1500);
+lifecycle.schedule('Memory embedding tick failed',memoryEmbeddingTick,10000);
+lifecycle.schedule('Rate limit cleanup failed',cleanRateLimits,15*60*1000);
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function body(req){const chunks=[];let total=0;for await(const c of req){total+=c.length;if(total>1500000)throw Object.assign(Error('Request too large'),{status:413});chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{throw Object.assign(Error('Invalid JSON'),{status:400});}}
 const safeModel=z.string().regex(/^[a-z0-9._-]+\/[a-zA-Z0-9._:-]+$/).max(120);
@@ -58,12 +67,15 @@ const proposalInput=z.discriminatedUnion('kind',[
 const activeChats=new Set();
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.woff2':'font/woff2'};
 async function staticFile(req,res,path){const root=resolve('dist');const abs=resolve(root,'.'+path);if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});let file=abs;try{if(!(await stat(file)).isFile())file=resolve(root,'index.html');}catch{file=resolve(root,'index.html');}try{const data=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':file.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache'});res.end(data);}catch{json(res,503,{error:'Run npm run build first.'});}}
-const server=createServer((req,res)=>traceRequest(req,res,async()=>{
+const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async()=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://imgs.search.brave.com https://www.jp.square-enix.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
  if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000');
  res.setHeader('Permissions-Policy','camera=(), microphone=(self), geolocation=()');
  try{
  const path=new URL(req.url,'http://localhost').pathname,method=req.method;
+ if(path==='/health')return json(res,200,{ok:true});
+ if(path==='/ready'){const ok=await lifecycle.ready();return json(res,ok?200:503,{ok});}
+ if(lifecycle.draining){res.setHeader('Connection','close');res.setHeader('Retry-After','2');return json(res,503,{error:'Instance is restarting. Please retry.'});}
  const native=nativeRequest({origin:req.headers.origin,path,method,requestedMethod:req.headers['access-control-request-method'],requestedHeaders:req.headers['access-control-request-headers']},nativeEmailEnabled);
  if(native){
   if(native.status===403)return json(res,403,{error:'Native request not allowed'});
@@ -74,7 +86,6 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  const bucket=networkBucket(path,method);
  if(bucket)await enforceRate(bucket,clientAddress(req));
  if(path==='/api/public/auth-config'&&method==='GET')return json(res,200,{googleEnabled:!native&&googleEnabled,nativeEmailEnabled});
- if(path==='/health'){return json(res,200,{ok:true});}
  if(path==='/mcp')return mcpNodeHandler(req,res);
  if(path.startsWith('/api/auth/')||path.startsWith('/.well-known/')){
   if(path.includes('/sign-up')||path.includes('/change-email')||path.includes('/delete-user'))return json(res,403,{error:'Registration and account management are disabled.'});
@@ -426,5 +437,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  }
  return json(res,404,{error:'Not found'});
  }catch(e){if(res.headersSent){res.end();return;}if(e instanceof z.ZodError)return json(res,400,{error:e.issues.map(x=>x.message).join('; ')});if(e.retryAfter)res.setHeader('Retry-After',String(e.retryAfter));if(!e.status||e.status>=500)console.error('HTTP request failed:',e.code||e.name||'Error');json(res,e.status||500,{error:e.status?e.message:'Request failed. Check server logs.',...(e.code?{code:e.code}:{})});}
-}));
+})));
+process.once('SIGTERM',()=>lifecycle.shutdown(server,'SIGTERM'));
+process.once('SIGINT',()=>lifecycle.shutdown(server,'SIGINT'));
 server.listen(port,'0.0.0.0',()=>console.log('BetterGaming listening on '+port));

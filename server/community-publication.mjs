@@ -1,6 +1,6 @@
 import {warnBackground} from './background.mjs';
-import {communityGitEnabled,communityGitRepo,communityGitBranch,contentHash,gitDocument,gitGameManifest,gitLinkManifest,gitGameId,gitDocumentPath,syncCommunityGit,gitContains} from './community-git.mjs';
-import {db,query} from './store.mjs';
+import {communityGitEnabled,communityGitRepo,communityGitBranch,contentHash,gitDocument,gitGameManifest,gitLinkManifest,gitGameId,gitDocumentPath,gitContains} from './community-git.mjs';
+import {db,query,syncKnowledge} from './store.mjs';
 const fail=(message,status=409)=>Object.assign(Error(message),{status});
 const conflict=message=>Object.assign(Error(message),{conflict:true});
 const config=()=>communityGitEnabled()&&process.env.KNOWLEDGE_GITHUB_TOKEN?{repo:communityGitRepo,token:process.env.KNOWLEDGE_GITHUB_TOKEN,base:communityGitBranch}:null;
@@ -71,7 +71,7 @@ export async function publicationTick(){
   try{
    if(row.scope!=='community'||(row.kind==='game'?row.publication!=='pending':row.publication!=='published'))throw conflict('Game no longer eligible for community publication.');
    const checkpoint=async v=>sql('UPDATE community_publications SET pr_number=$2,head_sha=$3,merge_started=merge_started OR $4 WHERE id=$1',[row.id,v.pr_number,v.head_sha,!!v.merge_started]);
-   const published=await publishApproved(row,settings,apiClient(settings),checkpoint);await syncCommunityGit(async fn=>{await sql('BEGIN');try{await fn(sql);await sql('COMMIT');}catch(error){await sql('ROLLBACK');throw error;}});if(!await gitContains(published.head_sha))throw Error('Waiting for local Git synchronization.');
+   const published=await publishApproved(row,settings,apiClient(settings),checkpoint);await syncKnowledge();if(!await gitContains(published.head_sha))throw Error('Waiting for local Git synchronization.');
    const doc=row.kind==='game'?gitGameManifest(row.game_id):row.path==='links.json'?gitLinkManifest(row.game_id):gitDocument(row.game_id,row.path);if(!doc)throw Error('Waiting for local knowledge synchronization.');
    // If a newer approved external change already exists, Git remains authoritative.
    await sql('BEGIN');try{
