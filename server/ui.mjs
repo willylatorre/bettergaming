@@ -62,8 +62,33 @@ export const gameCatalog=defineCatalog(schema,{
 // intentionally accepts literal data only and a shallow tree. The model never
 // gets access to application state, navigation, network or memory mutations.
 const leafType=Object.keys(props).filter(name=>name!=='Stack');
-const element=z.discriminatedUnion('type',Object.entries(props).map(([type,p])=>z.strictObject({type:z.literal(type),props:p,children:type==='Stack'?entries(z.string().regex(/^block-[1-5]$/),5):z.array(z.never()).length(0)})));
-const tree=z.strictObject({root:z.literal('root'),elements:z.record(z.string().regex(/^(root|block-[1-5])$/),element)});
+const element=z.discriminatedUnion('type',Object.entries(props).map(([type,p])=>z.strictObject({type:z.literal(type),props:p,children:type==='Stack'?z.array(z.string().regex(/^block-[1-5]$/)).max(5):z.array(z.never()).length(0)})));
+const tree=z.strictObject({root:z.literal('root'),elements:z.record(z.string().regex(/^(root|block-[1-5])$/),element),entities:z.unknown().optional()});
+const entity=z.strictObject({
+ id:z.string().regex(/^entity-[1-6]$/),
+ kind:z.enum(['item','location','character']),
+ name:z.string().trim().min(1).max(100),
+ summary:z.string().trim().min(1).max(280),
+ sourceUrl:z.string().max(2000).optional()
+});
+function entityCards(input){
+ if(!Array.isArray(input))return [];
+ const cards=[],ids=new Set(),names=new Set();
+ for(const entry of input.slice(0,6)){
+  const result=entity.safeParse(entry);
+  if(!result.success)continue;
+  const card=result.data,name=card.name.toLowerCase();
+  if(ids.has(card.id)||names.has(name))continue;
+  if(card.sourceUrl){
+   try{
+    const url=new URL(card.sourceUrl);
+    if(url.protocol!=='https:'||url.username||url.password)delete card.sourceUrl;
+   }catch{delete card.sourceUrl;}
+  }
+  cards.push(card);ids.add(card.id);names.add(name);
+ }
+ return cards;
+}
 const legacy=z.array(z.discriminatedUnion('type',[
  z.strictObject({type:z.literal('card'),...props.FactCard.shape}),
  z.strictObject({type:z.literal('progression'),...props.ProgressionPath.shape}),
@@ -82,7 +107,8 @@ export function normalizeUi(value){
   const candidate=Array.isArray(value)?convertLegacy(value):value;
   const parsed=tree.safeParse(candidate);
   if(!parsed.success)return null;
-  const spec=parsed.data,root=spec.elements.root;
+  const {entities,...spec}=parsed.data,root=spec.elements.root;
+  const cards=entityCards(entities);
   if(root?.type!=='Stack'||Object.keys(spec.elements).length!==root.children.length+1||new Set(root.children).size!==root.children.length)return null;
   if(root.children.some(id=>!Object.hasOwn(spec.elements,id)||!leafType.includes(spec.elements[id].type)))return null;
   if(root.children.some(id=>{
@@ -90,7 +116,9 @@ export function normalizeUi(value){
    return (e.type==='Table'&&e.props.rows.some(row=>row.length!==e.props.columns.length))
     ||(e.type==='UpgradePlan'&&e.props.groups.some(group=>group.upgrades.some(upgrade=>upgrade.priority==='keep'&&upgrade.current!==upgrade.target)));
   }))return null;
-  return gameCatalog.validate(spec).success?spec:null;
+  if(!root.children.length&&!cards.length)return null;
+  if(!gameCatalog.validate(spec).success)return null;
+  return cards.length?{...spec,entities:cards}:spec;
  }catch{return null;}
 }
 export function parseUi(text){try{return normalizeUi(JSON.parse(text));}catch{return null;}}
@@ -124,7 +152,8 @@ export const uiPrompt=[
  'Fights and builds: “what do I cast or do each turn?” → CombatRotation for a repeatable loop; BossStrategy for enemy phases and counters. Use Loadout for one character’s slots, PartyBuild for a simultaneous lineup, CharacterProfile for an overview, and RankedChoices for alternatives ordered by fit. Use EquipmentComparison for multiple known attributes, MetricComparison for one verified numeric metric with a shared unit, and Table for other genuinely tabular evidence.',
  'Use one widget when it covers the decision. Combine two or three only when each helps with a different decision: UpgradePlan plus ResourcePlan for level targets and competing spending, UnlockRequirements plus RouteStepper for access and directions, or BossStrategy plus CombatRotation for enemy cues and player inputs. Keep the primary decision first. Do not restate the widget in prose or repeat a list across widgets. Use the game’s names for resources, ranks, mechanics and slots, with short labels and concrete payoffs.',
  'For builds, distinguish what is unlocked or obtainable from what the player explicitly owns or has equipped. Do not infer inventory from chapter alone. Respect limited copies, slot limits, character availability, prerequisites and mutually exclusive choices. PartyBuild equipment is the simultaneous recommended loadout; place alternatives in the optional alternatives list, never as simultaneous equipment. If the roster or exact values are not verified, say unknown or label assumptions. Never fabricate stats, mastery ranks, unlocks or tier ratings. Cross-check conflicts against evidence; cite actual sources, not illustrative catalog examples.',
- 'Return a complete JSON object, not JSON patches. Required root key "root" with a Stack and 1–5 child IDs "block-1" through "block-5". Every leaf has type, props and children: []. No actions, events, expressions, state, HTML, links or extra properties. Use literal strings. The fence label must be exactly bettergaming-ui.',
+ 'Return a complete JSON object, not JSON patches. Required root key "root" with a Stack and up to 5 child IDs "block-1" through "block-5". Every leaf has type, props and children: []. No actions, events, expressions, state, HTML or extra properties. No links inside leaf props. Use literal strings. The fence label must be exactly bettergaming-ui.',
+ 'Make key named items, places or characters inspectable when retrieved evidence supports a useful summary. Add an optional top-level entities array with up to six entries shaped like {"id":"entity-1","kind":"item","name":"Example compass","summary":"Reveals nearby landmarks.","sourceUrl":"https://wiki.example.org/compass"}. The URL is optional: copy an exact page URL returned for that entity in this turn’s evidence, preferably its wiki page. Never guess a URL or use the wiki homepage as a substitute. Use only item, location or character. Omit ambiguous names, speculative details, and future spoilers. In prose use [Exact name](#entity-1) for the first useful mention. In widgets keep the exact plain entity name in a named field so the app can link it. If only prose and entity cards are needed, use an empty Stack children array.',
  'Example format (illustrative, not game evidence):\n```bettergaming-ui\n'+JSON.stringify(example)+'\n```',
  'Available leaf components (intent, props JSON Schema, and literal prop shape example — all values illustrative, not game evidence):',
  ...leafType.map(type=>type+' — '+descriptions[type]+' Schema: '+JSON.stringify(z.toJSONSchema(props[type],{target:'draft-7'}))+' Example props: '+JSON.stringify(examples[type]))

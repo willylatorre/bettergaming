@@ -195,6 +195,27 @@ function groundedSection(row,topic){
  // Do not infer confidence from a title/path-only term match or an unsourced excerpt.
  return urls.some(validSource)&&(hasPhrase(row.heading,topic)||/\b(?:is|are|allows?|lets?|grants?|provides?|used to|enables?|means)\b/i.test(row.markdown));
 }
+// Keep encyclopedia cards tied to what this answer actually looked up.
+export function groundEntityCards(ui, excerpts, liveEvidence){
+ if(!ui?.entities)return ui;
+ const cards=[];
+ for(const card of ui.entities){
+  const matchingExcerpts=excerpts.filter(row=>hasPhrase(row.markdown,card.name));
+  const matchingLive=liveEvidence.filter(row=>hasPhrase(row.text,card.name));
+  if(!matchingExcerpts.length&&!matchingLive.length)continue;
+  const candidateUrls=matchingExcerpts.flatMap(row=>[
+   ...(Array.isArray(row.section_sources)?row.section_sources:[]),
+   ...(Array.isArray(row.document_sources)?row.document_sources:[]),
+   row.provenance?.url
+  ]).concat(matchingLive.map(row=>row.url));
+  if(card.sourceUrl&&candidateUrls.includes(card.sourceUrl)){cards.push(card);continue;}
+  const {sourceUrl,...info}=card;
+  cards.push(info);
+ }
+ if(cards.length)return {...ui,entities:cards};
+ const {entities,...widgets}=ui;
+ return widgets.elements.root.children.length?widgets:null;
+}
 async function prefetchKnowledge(client,game,topic,emit,signal){
  const timeout=AbortSignal.timeout(2500),lookupSignal=signal?AbortSignal.any([signal,timeout]):timeout;
  try{
@@ -268,7 +289,9 @@ export async function chat({c,game,gameTitle=game,history,mem,images=[],emit,sig
   const finalText=await result.getText();
   if(!finalText.trim())throw Error('Model returned no answer.');
   const usage=await result.getUsage();recordUsage(usage,costReportedCalls);
-  const answer=splitAnswer(finalText);recordUiResult(answer.ui?'valid':finalText.includes('```bettergaming-ui')?'invalid':'none');
+  const answer=splitAnswer(finalText);
+  answer.ui=groundEntityCards(answer.ui,[...evidence.values()],liveEvidence);
+  recordUiResult(answer.ui?'valid':finalText.includes('```bettergaming-ui')?'invalid':'none');
   return {...answer,usage,liveSources,liveEvidence,evidence:[...evidence.values()]};
  }catch(error){throw safeRouterError(error);}
  finally{await client.close();await server.close();}

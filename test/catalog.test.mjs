@@ -38,3 +38,17 @@ test('route stepper produces a validated widget-only answer and retains context 
  assert.match(ui.splitAnswer('\x60\x60\x60bettergaming-ui\n{}').content,/Unable to render/);
  assert.equal(ui.normalizeUi(spec(block('RouteStepper',{title:'Invalid',steps:[]}))),null);
 });
+
+test('entity cards work without widgets and discard invalid metadata without losing the answer',()=>{
+ const gameUi={root:'root',elements:{root:{type:'Stack',props:{},children:[]}}};
+ const key={id:'entity-1',name:'Amber Key',kind:'item',summary:'Opens the west gate.'};
+ const normalized=ui.normalizeUi({...gameUi,entities:[
+  {...key,sourceUrl:'javascript:alert(1)'},
+  {...key,id:'entity-2'},
+  {id:'entity-3',name:'Gate',kind:'location',summary:{expression:'unsafe'}}
+ ]});
+ assert.deepEqual(normalized,{...gameUi,entities:[key]});
+ assert.equal(ui.normalizeUi(gameUi),null);
+ const withWidget=spec(checklist);
+ assert.deepEqual(ui.normalizeUi({...withWidget,entities:[{kind:'unknown'}]}),withWidget);
+});
