@@ -37,7 +37,7 @@ import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from '.
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
 import {clientAddress,networkBucket,enforceRate,enforceChatDailyRates,cleanRateLimits,reserveChatLease,releaseChatLease} from './rate-limits.mjs';
 import {MEMORY_KINDS,MAX_MEMORY_CONTENT,MAX_MEMORY_EVIDENCE,listMemoryItems,loadChatContext,addManualMemoryItem,editManualMemoryItem,deleteManualMemoryItem,saveLegacyMemory,clearPlayerMemory} from './memory-items.mjs';
-import {createGame,promoteLocalGame,getVisibleGame,getVisibleGameWithMembership,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,readProposal,voteProposal,reviewProposal} from './community.mjs';
+import {createGame,promoteLocalGame,getVisibleGame,getVisibleGameWithMembership,publicGames,gameFields,logoSchema,linkSchema,submitLink,requestHubRemoval,reviewContribution,submitDirectEdit,transaction,submitProposal,listProposals,readProposal,voteProposal,reviewProposal,listProposalComments,addProposalComment} from './community.mjs';
 const port=Number(process.env.PORT||3000), origin=process.env.APP_ORIGIN||'http://localhost:3000', secure=origin.startsWith('https:');
 if(!process.env.DATABASE_URL)throw Error('DATABASE_URL is required');
 if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_SECRET must have at least 32 characters');
@@ -114,8 +114,19 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  }
  const publicProposal=path.match(/^\/api\/community\/submissions\/([a-f0-9-]{36})$/);
  if(publicProposal&&method==='GET')return json(res,200,await readProposal(publicProposal[1],await getPlayer(req).catch(()=>null)));
+ const proposalDiscussion=path.match(/^\/api\/community\/submissions\/([a-f0-9-]{36})\/comments$/);
+ if(proposalDiscussion&&method==='GET'){
+  const before=new URL(req.url,'http://localhost').searchParams.get('before');
+  if(before!==null&&(!/^\d{1,19}$/.test(before)||BigInt(before)<1n||BigInt(before)>9223372036854775807n))return json(res,400,{error:'Invalid comment cursor.'});
+  return json(res,200,await listProposalComments(proposalDiscussion[1],await getPlayer(req).catch(()=>null),before));
+ }
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});markPerf('authenticated');
  await enforceRate(method==='GET'?'accountRead':'accountWrite',p.id);
+ if(proposalDiscussion&&method==='POST'){
+  const {message}=z.object({message:z.string().trim().min(1).max(2000)}).parse(await body(req));
+  return json(res,201,await addProposalComment(proposalDiscussion[1],p.id,message));
+ }
+
  const me=()=>{const c=config(p),hosted=deploymentMode()==='hosted';return {email:p.email,username:p.username,admin:p.admin,googleEnabled:!native&&googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing};};
  if(path==='/api/voice/transcribe'&&method==='POST'){
   if(!config(p).key)return json(res,503,{error:'Voice transcription is not configured on the server.'});
@@ -414,7 +425,7 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   const publication=path.match(/^\/api\/admin\/publications\/([a-f0-9-]{36})$/);
   if(publication&&method==='GET')return json(res,200,await publicationStatus(publication[1]));
   if(publication&&method==='POST'){if(!await retryPublication(publication[1]))return json(res,409,{error:'No failed publication to retry.'});return json(res,200,{ok:true});}
-  const proposalReview=path.match(/^\/api\/admin\/proposals\/([a-f0-9-]{36})\/(approve|reject)$/);
+  const proposalReview=path.match(/^\/api\/admin\/proposals\/([a-f0-9-]{36})\/(approve|reject|request-changes)$/);
   if(proposalReview&&method==='POST'){
    const {reason}=z.object({reason:z.string().trim().max(1000).optional().default('')}).parse(await body(req));
    const result=await reviewProposal(proposalReview[1],p.id,proposalReview[2],{reason});

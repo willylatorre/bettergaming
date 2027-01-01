@@ -11,7 +11,7 @@ export function reviewState(item){
 function matchesStatus(item,status){
  const state=reviewState(item);
  if(status==='all')return true;
- if(status==='active')return ['queued','running','failed','pending','review','publishing','publication_failed','stale'].includes(state);
+ if(status==='active')return ['queued','running','failed','pending','review','publishing','publication_failed','stale','changes_requested'].includes(state);
  if(status==='pending')return ['pending','review'].includes(state);
  return state===status;
 }

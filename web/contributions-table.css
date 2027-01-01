@@ -34,6 +34,12 @@
 
 .github-mirror{margin-top:.4rem;min-width:0}.github-mirror small,.github-mirror a{display:inline-flex;align-items:center;gap:.25rem;flex-wrap:wrap}.github-mirror p{margin:.35rem 0}.github-mirror button{margin-top:.25rem}
 
+.contribution-discussion{margin-top:16px;display:grid;gap:16px}
+.contribution-discussion h3,.contribution-comment p{margin:0}
+.contribution-comment{border-top:1px solid #414a41;padding-top:14px;display:grid;gap:6px}
+.contribution-comment p{white-space:pre-wrap;overflow-wrap:anywhere}
+.contribution-comment time{color:#a7aca5;font-size:12px}
+.contribution-table .status.changes_requested,.submission-meta .status.changes_requested{color:#f4ce83}
 .guided-contribution .section-heading,
 .guided-contribution p { margin: 0; }
 .contribution-target { color: var(--bg-soft); font-size: 13px; overflow-wrap: anywhere; }

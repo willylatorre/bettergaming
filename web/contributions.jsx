@@ -11,7 +11,7 @@ import './contributions-table.css';
 const MarkdownEditor = React.lazy(() => import('./markdown-editor.jsx').then(module => ({ default: module.MarkdownEditor })));
 
 const kindLabel = { edit: 'Edit', note: 'Note', report: 'Report', ingestion:'Knowledge edit',source:'Source',hub:'KnowledgeHub',game:'New game' };
-const statusLabel={publishing:'Publishing',publication_failed:'Publication blocked',pending:'Pending',review:'Pending review',approved:'Approved',done:'Merged',rejected:'Rejected',stale:'Stale',failed:'Failed',queued:'Queued',running:'Processing',withdrawn:'Withdrawn'};
+const statusLabel={publishing:'Publishing',publication_failed:'Publication blocked',pending:'Pending',review:'Pending review',approved:'Approved',done:'Merged',rejected:'Rejected',stale:'Stale',failed:'Failed',queued:'Queued',running:'Processing',withdrawn:'Withdrawn',changes_requested:'Changes requested'};
 const reasonLabel = { inaccurate: 'Inaccurate', outdated: 'Outdated', unverified: 'Unsupported / unverified claim', broken_source: 'Broken source', other: 'Other' };
 
 function ProposalDiff({ before = '', after = '' }) {
@@ -40,7 +40,7 @@ export function PublicationStatus({item,onRetry,busy}){
 export function SubmissionCard({ proposal: p, me, onVote, onDecision, onPublicationRetry, busy }) {
   const publicPath = typeof location !== 'undefined' ? location.pathname + location.search + location.hash : '/games';
   const signedIn = !!me;
-  const [reason,setReason]=useState(''),[rejecting,setRejecting]=useState(false);
+  const [reason,setReason]=useState(''),[reviewAction,setReviewAction]=useState('');
   const state=reviewState(p),stale=state==='stale';
   const base=p.base_markdown??(p.current_revision==null||Number(p.current_revision)===Number(p.base_revision)?p.current_markdown:null);
   return <article className="submission-card">
@@ -69,10 +69,13 @@ export function SubmissionCard({ proposal: p, me, onVote, onDecision, onPublicat
     {p.source_url && <a className="submission-source" href={p.source_url} target="_blank" rel="noopener noreferrer">View source <ExternalLink size={13} /></a>}
     <Assessment assessment={p.ai_assessment} />
     {p.reviewed_at&&<p className="muted">Reviewed by {p.reviewer||'Reviewer'} on {new Date(p.reviewed_at).toLocaleDateString()}{p.review_reason?' · '+p.review_reason:''}</p>}
+    {state==='changes_requested'&&<p className="notice">The reviewer requested changes. Address the feedback and submit a fresh proposal from the current guide: <a href={'/games/'+p.game_id+'#doc='+encodeURIComponent(p.path)}>Open guide</a>.</p>}
     {me?.admin&&p.publication_status&&<PublicationStatus item={p} onRetry={onPublicationRetry} busy={busy}/>}
     {me?.admin && p.status === 'pending' && !p.publication_status && <div className="actions submission-actions">
       <button type="button" className="primary contribution-approve" disabled={!!busy||stale} onClick={() => onDecision?.(p, 'approve', '')}><Check size={15} /> {p.kind === 'edit' ? 'Approve & merge' : 'Approve'}</button>
-      <button type="button" className="secondary" disabled={!!busy} onClick={()=>setRejecting(!rejecting)}>Reject</button>{rejecting&&<form className="contribution-reject" onSubmit={e=>{e.preventDefault();onDecision?.(p,'reject',reason.trim())}}><label>Reason<textarea required value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/></label><button type="submit" className="secondary" disabled={!!busy||!reason.trim()}>Confirm rejection</button></form>}
+      <button type="button" className="secondary" disabled={!!busy} onClick={()=>{setReviewAction(reviewAction==='request-changes'?'':'request-changes');setReason('')}}>Request changes</button>
+      <button type="button" className="secondary" disabled={!!busy} onClick={()=>{setReviewAction(reviewAction==='reject'?'':'reject');setReason('')}}>Reject</button>
+      {reviewAction&&<form className="contribution-reject" onSubmit={e=>{e.preventDefault();onDecision?.(p,reviewAction,reason.trim())}}><label>{reviewAction==='reject'?'Reason for rejection':'What should the contributor change?'}<textarea required value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/></label><button type="submit" className="secondary" disabled={!!busy||!reason.trim()}>{reviewAction==='reject'?'Confirm rejection':'Confirm changes requested'}</button></form>}
     </div>}
   </article>;
 }
@@ -184,14 +187,44 @@ function PagedPanel({gameId,me,notify,all}){
   {loading?<p className="muted" role="status">Loading contributions…</p>:more&&<button className="secondary" onClick={()=>loader.current?.()}>Load more contributions</button>}
  </div>;
 }
+function ProposalDiscussion({proposal,me}){
+ const [comments,setComments]=useState([]),[next,setNext]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(true),[error,setError]=useState('');
+ const path='/api/community/submissions/'+encodeURIComponent(proposal.id)+'/comments';
+ const open=['pending','changes_requested'].includes(proposal.status)&&!proposal.publication_status;
+ useEffect(()=>{
+  const controller=new AbortController();
+  api(path,undefined,{signal:controller.signal}).then(page=>{setComments(page.items);setNext(page.next)}).catch(e=>{if(!controller.signal.aborted)setError(e.message)}).finally(()=>{if(!controller.signal.aborted)setBusy(false)});
+  return ()=>controller.abort();
+ },[path]);
+ async function older(){
+  setBusy(true);setError('');
+  try{const page=await api(path+'?before='+encodeURIComponent(next));setComments(old=>[...old,...page.items]);setNext(page.next)}
+  catch(e){setError(e.message)}finally{setBusy(false)}
+ }
+ async function send(event){
+  event.preventDefault();if(!message.trim()||busy)return;
+  setBusy(true);setError('');
+  try{const comment=await api(path,{message:message.trim()});setComments(old=>[comment,...old]);setMessage('')}
+  catch(e){setError(e.message)}finally{setBusy(false)}
+ }
+ return <section className="submission-card contribution-discussion">
+  <h3>Discussion</h3>
+  {error&&<p className="error" role="alert">{error}</p>}
+  {open&&me?<form className="stack" onSubmit={send}><label>Comment<textarea maxLength={2000} rows={3} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Discuss this proposal…" required/></label><p className="muted">Comments are public. Keep personal information and private source material out of the discussion.</p><div className="actions"><button className="primary" disabled={busy||!message.trim()}>Post comment</button></div></form>:open?<a href={signInUrl('/contributions?id='+encodeURIComponent(proposal.id))}>Sign in to join the discussion</a>:<p className="muted">Discussion closed.</p>}
+  {comments.map(c=><article key={c.id} className="contribution-comment"><div className="submission-meta"><strong>{c.author}</strong><time dateTime={c.created_at}>{new Date(c.created_at).toLocaleString()}</time></div><p>{c.message}</p></article>)}
+  {busy&&<p className="muted" role="status">Loading discussion…</p>}
+  {!busy&&!comments.length&&!error&&<p className="muted">No comments yet.</p>}
+  {next&&<button type="button" className="secondary" disabled={busy} onClick={older}>Load older comments</button>}
+ </section>;
+}
 function ContributionDetail({id,me}){
  const [item,setItem]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true);
  const load=()=>api('/api/community/submissions/'+encodeURIComponent(id));
  useEffect(()=>{let live=true;load().then(value=>{if(live)setItem(value)}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[id,me?.admin]);
  async function vote(p,value){setBusy(true);setError('');try{const result=await api('/api/proposals/'+p.id+'/vote',{value});setItem(old=>({...old,...result,my_vote:result.myVote}))}catch(e){setError(e.message)}finally{setBusy(false)}}
- async function decide(p,action,reason){setBusy(true);setError('');try{const result=await api('/api/admin/proposals/'+p.id+'/'+action,{reason});setItem(await load());setNotice(result.status==='publishing'?'Approved. Publishing to the knowledge repository…':result.status==='approved'?(p.kind==='edit'?'Contribution merged into published knowledge.':'Submission approved; no document was changed.'):'Contribution rejected.')}catch(e){setError(e.message);try{setItem(await load())}catch{}}finally{setBusy(false)}}
+ async function decide(p,action,reason){setBusy(true);setError('');try{const result=await api('/api/admin/proposals/'+p.id+'/'+action,{reason});setItem(await load());setNotice(result.status==='publishing'?'Approved. Publishing to the knowledge repository…':result.status==='approved'?(p.kind==='edit'?'Contribution merged into published knowledge.':'Submission approved; no document was changed.'):result.status==='changes_requested'?'Changes requested. This version is closed for voting and approval.':'Contribution rejected.')}catch(e){setError(e.message);try{setItem(await load())}catch{}}finally{setBusy(false)}}
  async function retry(p){setBusy(true);try{await api('/api/admin/publications/'+p.id,{});setItem(await load());setNotice('Publication queued again.')}catch(e){setError(e.message)}finally{setBusy(false)}}
- return <div className="contribution-detail">{error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="notice" role="status">{notice}</p>}{loading?<p className="muted">Loading proposed change…</p>:item?<SubmissionCard proposal={item} me={me} onVote={vote} onDecision={decide} onPublicationRetry={retry} busy={busy}/>:null}</div>;
+ return <div className="contribution-detail">{error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="notice" role="status">{notice}</p>}{loading?<p className="muted">Loading proposed change…</p>:item?<><SubmissionCard proposal={item} me={me} onVote={vote} onDecision={decide} onPublicationRetry={retry} busy={busy}/><ProposalDiscussion key={item.id} proposal={item} me={me}/></>:null}</div>;
 }
 export function ContributionForm({ game, doc, kind, onClose }) {
   const editing = kind === 'edit';
