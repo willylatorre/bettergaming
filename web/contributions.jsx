@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Check, ExternalLink, GitPullRequest, Save, Send, Sparkles, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Check, ExternalLink, GitPullRequest, Send, Sparkles, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { Header } from './public-header.jsx';
 import { api } from './api.mjs';
 import { lineDiff } from './diff.mjs';
@@ -193,7 +193,10 @@ function ContributionDetail({id,me}){
  async function retry(p){setBusy(true);try{await api('/api/admin/publications/'+p.id,{});setItem(await load());setNotice('Publication queued again.')}catch(e){setError(e.message)}finally{setBusy(false)}}
  return <div className="contribution-detail">{error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="notice" role="status">{notice}</p>}{loading?<p className="muted">Loading proposed change…</p>:item?<SubmissionCard proposal={item} me={me} onVote={vote} onDecision={decide} onPublicationRetry={retry} busy={busy}/>:null}</div>;
 }
-export function ContributionForm({ game, doc, kind, onClose, onSubmitted, notify }) {
+export function ContributionForm({ game, doc, kind, onClose }) {
+  const editing = kind === 'edit';
+  const reporting = kind === 'report';
+  const title = editing ? 'Suggest an edit' : reporting ? 'Report a problem' : 'Add a note';
   const [draft, setDraft] = useState(doc.markdown || '');
   const [summary, setSummary] = useState('');
   const [source, setSource] = useState('');
@@ -202,63 +205,91 @@ export function ContributionForm({ game, doc, kind, onClose, onSubmitted, notify
   const [note, setNote] = useState('');
   const [quotedText, setQuotedText] = useState('');
   const [reason, setReason] = useState('inaccurate');
-  const [step, setStep] = useState('edit');
+  const [step, setStep] = useState('draft');
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState('');
+  const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
-  const changed = draft !== (doc.markdown || '');
+  const heading = useRef(null);
 
-  async function sendEdit() {
-    setBusy(true); setError('');
-    try {
-      await api('/api/community/games/' + game.id + '/proposals', { kind: 'edit', path: doc.path, markdown: draft, summary, source, baseRevision: doc.revision, licenseGranted });
-      setDone('Edit submitted for community review. It is pending and unverified until approved.'); onSubmitted?.();
-    } catch (e) { setError(e.message); } finally { setBusy(false); }
-  }
-  async function sendSimple(event) {
-    event.preventDefault(); setBusy(true); setError('');
-    try {
-      if (kind === 'note') await api('/api/community/games/' + game.id + '/proposals', { kind: 'note', path: doc.path, note, quotedText, source, licenseGranted });
-      else await api('/api/community/games/' + game.id + '/proposals', { kind: 'report', path: doc.path, reason, note, quotedText, source });
-      setDone(kind === 'note' ? 'Note submitted for community review. It is pending and unverified until approved.' : 'Problem report submitted for review.');
-      onSubmitted?.();
-    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  useEffect(() => { heading.current?.focus(); }, [step, receipt]);
+
+  const ready = editing
+    ? draft.trim() && draft.length <= 120000 && draft !== (doc.markdown || '')
+    : note.trim();
+  const canSubmit = ready && (reporting || licenseGranted) && (!editing || authorized);
+
+  function review(event) {
+    event.preventDefault();
+    if (!ready) return;
+    setError('');
+    setStep('review');
   }
 
-  if (done) return <div className="panel stack contribution-form" role="status"><h3><Check size={17} /> Submitted</h3><p className="notice">{done}</p><div className="actions"><button type="button" className="secondary" onClick={onClose}>Close</button></div></div>;
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !canSubmit) return;
+    setBusy(true);
+    setError('');
+    const target = { kind, path: doc.path, source: source.trim() };
+    const payload = editing
+      ? { ...target, markdown: draft, summary: summary.trim(), baseRevision: doc.revision, licenseGranted }
+      : { ...target, note: note.trim(), quotedText: quotedText.trim(), ...(reporting ? { reason } : { licenseGranted }) };
+    try {
+      const result = await api('/api/community/games/' + game.id + '/proposals', payload);
+      if (!result?.id || result.status !== 'pending') {
+        throw Error('BetterGaming could not confirm this submission. Check Contributions before trying again.');
+      }
+      setReceipt(result);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  if (kind === 'edit') return <div className="panel stack contribution-form">
-    <div className="section-heading"><h3>Suggest an edit to {doc.path}</h3><button type="button" className="secondary" onClick={onClose} aria-label="Close contribution form"><X size={15} /></button></div>
-    <p className="muted">Propose Markdown changes to the current revision v{doc.revision}. Your submission is public and stays pending until a reviewer approves it. Contributions may be edited or removed under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</p>
-    {error && <p className="error" role="alert">{error}</p>}
-    {step === 'edit' ? <form className="stack" onSubmit={e => { e.preventDefault(); if (changed) setStep('diff'); }}>
-      <div className="editor-field"><span className="editor-field-label">Proposed Markdown</span><React.Suspense fallback={<div className="markdown-editor-loading">Loading editor…</div>}><MarkdownEditor value={draft} onChange={setDraft} ariaLabel="Proposed document Markdown" placeholder="Write or paste Markdown here…" /></React.Suspense></div>
-      <div className="studio-form-row">
-        <label>Change summary (optional)<input value={summary} onChange={e => setSummary(e.target.value)} maxLength={1000} placeholder={'Edit ' + doc.path} /></label>
-        <label>Source URL (optional)<input type="url" value={source} onChange={e => setSource(e.target.value)} placeholder="https://…" /></label>
-      </div>
-      <div className="actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary" disabled={busy || !changed}><Save size={16} /> Preview diff</button></div>
-    </form> : <>
-      <h4>Proposed diff</h4>
-      <ProposalDiff before={doc.markdown || ''} after={draft} />
-      <label className="check"><input type="checkbox" checked={authorized} onChange={e => setAuthorized(e.target.checked)} /><span>I have permission to contribute this edit.</span></label>
-      <label className="check"><input type="checkbox" checked={licenseGranted} onChange={e => setLicenseGranted(e.target.checked)} /><span>I offer the original contribution rights I control under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</span></label>
-      <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={() => setStep('edit')}><ArrowLeft size={15} /> Back to edit</button><button type="button" className="primary" disabled={busy || !authorized || !licenseGranted} onClick={sendEdit}>{busy ? 'Submitting…' : <>Submit for review <Send size={15} /></>}</button></div>
-    </>}
-  </div>;
-
-  return <div className="panel stack contribution-form">
-    <div className="section-heading"><h3>{kind === 'note' ? 'Add a note to ' + doc.path : 'Report a problem in ' + doc.path}</h3><button type="button" className="secondary" onClick={onClose} aria-label="Close contribution form"><X size={15} /></button></div>
-    <p className="muted">{kind === 'note' ? 'Notes are public and labeled pending/unverified until reviewed; they are never presented as verified knowledge.' : 'Reports are visible to reviewers and the community as pending. Reports do not publish content directly.'} {kind === 'note' && <>Contributions may be edited or removed under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</>}</p>
-    <form className="stack" onSubmit={sendSimple}>
+  return <div className="panel stack contribution-form guided-contribution">
+    <div className="section-heading">
+      <h3 ref={heading} tabIndex={-1}>{receipt ? (receipt.duplicate ? 'Already submitted' : 'Submitted for review') : title}</h3>
+      <button type="button" className="secondary" onClick={onClose} disabled={busy} aria-label="Close contribution form"><X size={15} /></button>
+    </div>
+    <p className="contribution-target">{game.title} · <span>{doc.path}</span>{editing && ' · Revision ' + doc.revision}</p>
+    {receipt ? <>
+      <p className="notice contribution-receipt" role="status"><Check size={16} aria-hidden="true" />{receipt.duplicate ? 'This contribution is already pending review.' : 'Your contribution is pending community review.'}</p>
+      <div className="actions"><a className="primary" href={'/contributions?id=' + encodeURIComponent(receipt.id)}>View contribution</a><button type="button" className="secondary" onClick={onClose}>Back to guide</button></div>
+    </> : <>
+      <ol className="contribution-steps" aria-label="Submission steps">
+        <li aria-current={step === 'draft' ? 'step' : undefined}>1. Draft</li>
+        <li aria-current={step === 'review' ? 'step' : undefined}>2. Review and submit</li>
+      </ol>
       {error && <p className="error" role="alert">{error}</p>}
-      {kind === 'report' && <label>Reason<select value={reason} onChange={e => setReason(e.target.value)}>{Object.entries(reasonLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
-      <label>{kind === 'note' ? 'Note' : 'Description'}<textarea value={note} onChange={e => setNote(e.target.value)} rows={4} maxLength={4000} required placeholder={kind === 'note' ? 'Add context or a clarification…' : 'Describe what looks wrong…'} /></label>
-      <label>Quoted text (optional)<textarea value={quotedText} onChange={e => setQuotedText(e.target.value)} rows={2} maxLength={1000} placeholder="Quote the exact passage if relevant" /></label>
-      <label>Source URL (optional)<input type="url" value={source} onChange={e => setSource(e.target.value)} placeholder="https://…" /></label>
-      {kind === 'note' && <label className="check"><input type="checkbox" checked={licenseGranted} onChange={e => setLicenseGranted(e.target.checked)} required /><span>I offer the original contribution rights I control under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</span></label>}
-      <div className="actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary" disabled={busy || !note.trim() || kind === 'note' && !licenseGranted}>{busy ? 'Submitting…' : <>Submit for review <Send size={15} /></>}</button></div>
-    </form>
+      {step === 'draft' ? <form className="stack" onSubmit={review}>
+        {editing ? <>
+          <div className="editor-field"><span className="editor-field-label">Proposed Markdown</span><React.Suspense fallback={<div className="markdown-editor-loading">Loading editor…</div>}><MarkdownEditor value={draft} onChange={setDraft} ariaLabel="Proposed document Markdown" placeholder="Write or paste Markdown here…" /></React.Suspense></div>
+          {draft.length > 120000 && <p className="error" role="alert">Shorten the draft to 120,000 characters or fewer.</p>}
+          <label>Change summary (optional)<input value={summary} onChange={e => setSummary(e.target.value)} maxLength={1000} placeholder="Explain what you changed" /></label>
+        </> : <>
+          {reporting && <label>Reason<select value={reason} onChange={e => setReason(e.target.value)}>{Object.entries(reasonLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
+          <label>{reporting ? 'Description' : 'Note'}<textarea value={note} onChange={e => setNote(e.target.value)} rows={4} maxLength={4000} required placeholder={reporting ? 'Describe what looks wrong…' : 'Add context or a clarification…'} /></label>
+          <label>Quoted text (optional)<textarea value={quotedText} onChange={e => setQuotedText(e.target.value)} rows={2} maxLength={1000} placeholder="Quote the exact passage if relevant" /></label>
+        </>}
+        <label>Source URL (optional)<input type="url" value={source} onChange={e => setSource(e.target.value)} maxLength={2000} placeholder="https://…" /></label>
+        <div className="actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary" disabled={!ready}>{editing ? 'Review changes' : 'Review submission'}</button></div>
+      </form> : <form className="stack" onSubmit={submit} aria-busy={busy}>
+        <p className="muted">Your submission will be visible to the community and labeled pending until reviewed.</p>
+        {editing ? <>
+          {summary.trim() && <p className="contribution-preview-text"><strong>Summary</strong> {summary.trim()}</p>}
+          <ProposalDiff before={doc.markdown || ''} after={draft} />
+        </> : <div className="submission-body contribution-preview-text">
+          {reporting && <p><strong>Reason</strong> {reasonLabel[reason]}</p>}
+          <p>{note.trim()}</p>
+          {quotedText.trim() && <blockquote>{quotedText.trim()}</blockquote>}
+        </div>}
+        {source.trim() && <p className="contribution-preview-text"><strong>Source</strong> {source.trim()}</p>}
+        {editing && <label className="check"><input type="checkbox" checked={authorized} onChange={e => setAuthorized(e.target.checked)} disabled={busy} required /><span>I have permission to contribute this edit.</span></label>}
+        {!reporting && <label className="check"><input type="checkbox" checked={licenseGranted} onChange={e => setLicenseGranted(e.target.checked)} disabled={busy} required /><span>I offer the original contribution rights I control under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</span></label>}
+        <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={() => { setError(''); setStep('draft'); }}><ArrowLeft size={15} /> Back to draft</button><button className="primary" disabled={busy || !canSubmit}>{busy ? 'Submitting…' : <>Submit for review <Send size={15} /></>}</button></div>
+      </form>}
+    </>}
   </div>;
 }
 
