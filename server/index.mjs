@@ -3,6 +3,8 @@ import {listWorkspaceGames,workspaceGame,readWorkspaceState,readWorkspaceMemory,
 import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,linksFor,gitCommit} from './community-git.mjs';
 import {publicationTick,retryPublication,publicationStatus} from './community-publication.mjs';
 import {transcriptFetchOrigin} from './youtube.mjs';
+import {randomUUID} from 'node:crypto';
+import {normalizeChatImages} from './chat-images.mjs';
 import { createServer } from 'node:http';
 import {traceRequest,markPerf} from './performance.mjs';
 import { pipeUIMessageStreamToResponse } from 'ai';
@@ -14,7 +16,8 @@ import { resolve,extname,sep } from 'node:path';
 import { z } from 'zod';
 import { query,init,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
-import { config,chat,listModels } from './model.mjs';
+import { config,chat,listModels,transcribeVoice } from './model.mjs';
+import {MAX_VOICE_BYTES,voiceAudioType} from '../shared/chat-voice.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
 import {runBackground} from './background.mjs';
@@ -27,7 +30,7 @@ import {lookupGames} from './game-lookup.mjs';
 import {communityExport} from './community-export.mjs';
 import {listRevisions,readRevision,restoreRevision} from './revisions.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
-import {validateTranscriptionHeaders,reserveTranscription,releaseTranscription} from './transcription-limits.mjs';
+import {validateTranscriptionHeaders,reserveTranscription,reserveVoiceTranscription,releaseTranscription} from './transcription-limits.mjs';
 import {youtubeJobs} from './youtube-jobs.mjs';
 import {entitlementStatus,requireEntitlement,reserveChat,deploymentMode} from './entitlements.mjs';
 import {createApiKey,listApiKeys,revokeApiKey} from './api-keys.mjs';
@@ -113,6 +116,24 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  const p=await getPlayer(req);if(!p)return json(res,401,{error:'Sign in required'});markPerf('authenticated');
  await enforceRate(method==='GET'?'accountRead':'accountWrite',p.id);
  const me=()=>{const c=config(p),hosted=deploymentMode()==='hosted';return {email:p.email,username:p.username,admin:p.admin,googleEnabled:!native&&googleEnabled,mode:deploymentMode(),modelsManagedByServer:hosted,chatModel:c.chat,processingModel:c.processing};};
+ if(path==='/api/voice/transcribe'&&method==='POST'){
+  if(!config(p).key)return json(res,503,{error:'Voice transcription is not configured on the server.'});
+  const type=voiceAudioType(req.headers['content-type']);
+  if(!type)return json(res,415,{error:'Unsupported recording format.'});
+  if(Number(req.headers['content-length'])>MAX_VOICE_BYTES)return json(res,413,{error:'Recording is too large.'});
+  await requireEntitlement(p,'transcription');
+  const reservation=await reserveVoiceTranscription(p.id);
+  const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
+  res.once('close',onClose);
+  try{
+   const chunks=[];let total=0;
+   for await(const chunk of req){total+=chunk.length;if(total>MAX_VOICE_BYTES)return json(res,413,{error:'Recording is too large.'});chunks.push(chunk);}
+   if(!total)return json(res,400,{error:'No audio was recorded.'});
+   if(abort.signal.aborted)return;
+   const text=await transcribeVoice(Buffer.concat(chunks),type,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(40000)])});
+   if(!abort.signal.aborted)return json(res,200,{text});
+  }finally{res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Voice transcription reservation cleanup failed'));}
+ }
  if(path==='/api/me'&&method==='GET')return json(res,200,me());
  if(path==='/api/workspace'&&method==='GET'){
   const requested=new URL(req.url,'http://localhost').searchParams.get('game')||'';
@@ -204,13 +225,6 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   if(itemId&&method==='DELETE')return json(res,200,await deleteManualMemoryItem(p.id,game,itemId));
   return json(res,405,{error:'Method not allowed'});
  }
- const attachment=path.match(/^\/api\/games\/([a-z0-9-]+)\/messages\/([1-9][0-9]{0,18})\/images\/([0-2])$/);
- if(attachment&&method==='GET'){
-  const [,game,id,index]=attachment;
-  if(BigInt(id)>9223372036854775807n||!await getVisibleGameWithMembership(game,p.id))return json(res,404,{error:'Image not found'});
-  const row=(await query("SELECT images->$4::int AS image FROM messages WHERE player_id=$1 AND game_id=$2 AND id=$3 AND role='user'",[p.id,game,id,Number(index)])).rows[0];
-  return row?.image?json(res,200,{url:row.image}):json(res,404,{error:'Image not found'});
- }
  const match=path.match(/^\/api\/games\/([a-z0-9-]+)\/(state|chat|messages|memory|documents|sources|source-status|hubs)$/);
  if(match){const game=gameIdSchema.parse(match[1]),action=match[2];const gameRecord=await getVisibleGameWithMembership(game,p.id);if(!gameRecord)return json(res,404,{error:'Game not found'});
   if(action==='source-status'&&method==='GET')return json(res,200,await getSourceStatus(p.id,game,gameRecord));
@@ -239,17 +253,43 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
   }
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));return json(res,200,{ok:true,...(await saveLegacyMemory(p.id,game,i))});}
   if(action==='chat'&&method==='POST'){
-   const i=z.object({message:z.string().trim().min(1).max(12000),images:z.array(z.string().max(MAX_IMAGE_DATA_LENGTH).refine(value=>Boolean(imageDataType(value)),'Invalid image')).max(MAX_CHAT_IMAGES).default([]),requestId:z.uuid().optional()}).parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
+   const i=z.object({message:z.string().trim().min(1).max(12000),images:z.array(z.string().max(MAX_IMAGE_DATA_LENGTH).refine(value=>Boolean(imageDataType(value)),'Invalid image')).max(MAX_CHAT_IMAGES).default([]),contextImageMessageId:z.string().regex(/^[1-9][0-9]{0,18}$/).refine(id=>/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n).optional(),requestId:z.uuid().optional()}).refine(value=>!value.contextImageMessageId||value.images.length>0,'Screenshot context requires pictures.').parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
    let lease,lockHeld=true;
    const releaseLocal=()=>{if(lockHeld){activeChats.delete(lock);lockHeld=false;}};
-   try{await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);await enforceChatDailyRates(p.id);await reserveChat(p,game,i.requestId);markPerf('admission');const sourceMessageId=(await query("INSERT INTO messages(player_id,game_id,role,content,images) VALUES($1,$2,'user',$3,$4) RETURNING id",[p.id,game,i.message,JSON.stringify(i.images)])).rows[0].id;const context=await loadChatContext(p.id,game,i.message);markPerf('history');
+   try{
+    await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);
+    const requestId=i.requestId||randomUUID();
+    const existing=await query('SELECT id FROM messages WHERE player_id=$1 AND game_id=$2 AND request_id=$3',[p.id,game,requestId]);
+    if(existing.rows.length)return json(res,409,{error:'This message has already been submitted. Refresh the conversation.'});
+    await enforceChatDailyRates(p.id);
+    const images=await normalizeChatImages(i.images);
+    // Persist only the question and idempotency key; the bytes are transient.
+    const sourceMessageId=await transaction(async sql=>{
+     await sql('SELECT id FROM players WHERE id=$1 FOR UPDATE',[p.id]);
+     const duplicate=await sql('SELECT id FROM messages WHERE player_id=$1 AND game_id=$2 AND request_id=$3',[p.id,game,requestId]);
+     if(duplicate.rows.length)throw Object.assign(Error('This message has already been submitted.'),{status:409});
+     if(i.contextImageMessageId){
+      const {rows}=await sql("SELECT recent.id FROM (SELECT m.id,m.role FROM messages m JOIN player_games pg ON pg.player_id=m.player_id AND pg.game_id=m.game_id WHERE m.player_id=$1 AND m.game_id=$2 AND m.id>pg.memory_reset_message_id ORDER BY m.id DESC LIMIT 5) recent WHERE recent.id=$3 AND recent.role='user'",[p.id,game,i.contextImageMessageId]);
+      if(!rows.length)throw Object.assign(Error('Screenshot context is no longer recent. Attach it again.'),{status:400});
+     }
+     // The entitlement and message insert are atomic; a failed write before
+     // inference can be retried with the same id without charging twice.
+     await reserveChat(p,game,requestId,{run:fn=>fn(sql)});
+     return (await sql("INSERT INTO messages(player_id,game_id,role,content,request_id) VALUES($1,$2,'user',$3,$4) RETURNING id",[p.id,game,i.message,requestId])).rows[0].id;
+    });markPerf('admission');
+    const context=await loadChatContext(p.id,game,i.message);
+    if(i.contextImageMessageId){
+     const source=context.history.find(m=>m.id===i.contextImageMessageId&&m.role==='user');
+     if(source)source.images=images;
+    }
+    markPerf('history');
    const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
    res.once('close',onClose);if(res.destroyed)abort.abort();
    let providerWork;
    try{
     const stream=createChatStream(emit=>(providerWork=(async()=>{
      const activity=[];
-     const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,...context,images:i.images,emit:event=>{collectActivity(activity,event);emit(event);},signal:abort.signal});
+     const answer=await chat({c,game,gameTitle:gameRecord.title,playerId:p.id,...context,images:i.contextImageMessageId?[]:images,emit:event=>{collectActivity(activity,event);emit(event);},signal:abort.signal});
      answer.activity=activity.map(step=>step.state==='running'?{...step,state:'error'}:step);
      markPerf('provider_complete');if(abort.signal.aborted)throw Error('Client disconnected.');
      // Commit the answer, outbox and lease release before AI SDK emits finish.

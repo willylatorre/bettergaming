@@ -13,6 +13,7 @@ import {toChatMessages,chatMessageText} from './workspace.mjs';
 import {chatActivity,activitySteps,activityLabel} from './chat-activity.mjs';
 import {MAX_CHAT_IMAGES,imageDataType,IMAGE_TYPES} from '../shared/chat-images.mjs';
 import {prepareChatImage} from './chat-images.mjs';
+import {createDictation,speechRecognition,canRecordVoice} from './chat-dictation.mjs';
 import {beginPerf,captureTrace,perfPaint,finishPerf} from './performance.mjs';
 import './chat-controls.css';
 
@@ -24,22 +25,6 @@ const EMPTY_SET=new Set();
 
 // The SDK replaces only the active message while streaming. Completed rows
 // keep stable text and UI props, even if source state changes.
-const AttachmentImage=memo(function AttachmentImage({path}){
- const ref=useRef(null),[url,setUrl]=useState(null),[failed,setFailed]=useState(false);
- useEffect(()=>{
-  const controller=new AbortController();let started=false;
-  async function load(){
-   if(started)return;started=true;
-   try{const response=await apiFetch(path,{signal:controller.signal});if(!response.ok)throw Error();const data=await response.json();if(!imageDataType(data.url))throw Error();if(!controller.signal.aborted)setUrl(data.url);}
-   catch{if(!controller.signal.aborted)setFailed(true);}
-  }
-  if(url||failed)return;
-  const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();void load();}},{rootMargin:'200px'}):null;
-  if(observer&&ref.current)observer.observe(ref.current);else void load();
-  return ()=>{observer?.disconnect();controller.abort();};
- },[path,url,failed]);
- return url?<img src={url} alt="Attached gameplay screenshot"/>:<div className="chat-image-placeholder" ref={ref}>{failed?'Image unavailable':'Loading image…'}</div>;
-});
 function ActivityDetails({message,title,busy}){
  const steps=activitySteps(message);
  if(!steps.length&&!busy)return null;
@@ -50,18 +35,19 @@ function ActivityDetails({message,title,busy}){
 }
 const MessageRow=memo(function MessageRow({message,title,gameId,text,role,ui,sources,saved,pendingSources,canSave,scope,onSave,busy,active,onSend}){
  const files=message.role==='user'?message.parts.filter(p=>p.type==='file'&&imageDataType(p.url)):[];
- const imageCount=message.parts.find(p=>p.type==='data-attachments')?.data?.count||0;
  return <div className={'message '+role}>{role==='assistant'&&<div className="assistant-avatar" aria-label="BetterGaming"><Mark/></div>}<div className="message-body">
  {role==='assistant'&&<ActivityDetails message={message} title={title} busy={active}/>}
- {(files.length>0||imageCount>0)&&<div className="chat-message-images">{files.map((file,i)=><img key={i} src={file.url} alt={'Attached screenshot '+(i+1)}/>)}{Array.from({length:Math.min(imageCount,MAX_CHAT_IMAGES)},(_,i)=><AttachmentImage key={i} path={'/api/games/'+gameId+'/messages/'+message.id+'/images/'+i}/>)}</div>}
- {text.trim()&&<MessageMarkdown>{text}</MessageMarkdown>}<Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}{text.trim()&&<MessageActions text={text} role={role} busy={busy} onSend={onSend}/>}</div></div>;
+ {files.length>0&&<div className="chat-message-images">{files.map((file,i)=><img key={i} src={file.url} alt={'Attached screenshot '+(i+1)}/>)}</div>}
+ {text.trim()&&<MessageMarkdown>{text}</MessageMarkdown>}<Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}{text.trim()&&<MessageActions text={text} role={role} busy={busy} onSend={question=>onSend(question,files.map(file=>file.url))}/>}</div></div>;
 });
 
 // Only the composer subscribes to the draft. Typing cannot render the transcript.
-const Composer=memo(function Composer({title,busy,error,onSend,onStop}){
+const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,recovery,onRetry,onDiscard}){
  const [prompt,setPrompt]=useState(''),[images,setImages]=useState([]),[processing,setProcessing]=useState(false),[notice,setNotice]=useState(''),[listening,setListening]=useState(false);
- const input=useRef(null),picker=useRef(null),recognition=useRef(null),imageWork=useRef(false),mounted=useRef(true);
- const SpeechRecognition=globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition;
+ const input=useRef(null),picker=useRef(null),recognition=useRef(null),imageWork=useRef(null);
+ const [voicePhase,setVoicePhase]=useState('idle'),[cloudVoice,setCloudVoice]=useState(()=>!speechRecognition());
+ const voiceSupported=!!speechRecognition()||canRecordVoice();
+ const voiceAction=voicePhase==='starting'||voicePhase==='stopping'||voicePhase==='transcribing'?'Cancel dictation':listening?'Stop dictation':cloudVoice?'Record with OpenRouter':'Start dictation';
  const limit=12000,remaining=limit-prompt.length;
  const resize=useCallback(()=>{
   if(CSS.supports('field-sizing','content'))return;
@@ -75,57 +61,62 @@ const Composer=memo(function Composer({title,busy,error,onSend,onStop}){
   const observer=new ResizeObserver(()=>{if(field.clientWidth!==width){width=field.clientWidth;resize();}});
   observer.observe(field);return ()=>observer.disconnect();
  },[resize]);
- useEffect(()=>{mounted.current=true;setListening(false);setProcessing(false);return ()=>{mounted.current=false;const active=recognition.current;recognition.current=null;active?.abort();};},[]);
+ useEffect(()=>{setListening(false);setProcessing(false);return ()=>{const work=imageWork.current;imageWork.current=null;work?.abort();const active=recognition.current;recognition.current=null;active?.abort();};},[]);
  async function attach(files){
   if(imageWork.current)return;
   const chosen=Array.from(files).filter(file=>file.type.startsWith('image/'));
   if(!chosen.length)return;
   if(chosen.length+images.length>MAX_CHAT_IMAGES){setNotice('Attach up to '+MAX_CHAT_IMAGES+' pictures.');return;}
-  imageWork.current=true;setProcessing(true);setNotice('');
-  try{const prepared=await Promise.all(chosen.map(prepareChatImage));if(mounted.current)setImages(old=>[...old,...prepared].slice(0,MAX_CHAT_IMAGES));}
-  catch(error){if(mounted.current)setNotice(error.message);}
-  finally{imageWork.current=false;if(mounted.current)setProcessing(false);}
+  const work=new AbortController();imageWork.current=work;setProcessing(true);setNotice('');
+  try{const prepared=await Promise.all(chosen.map(file=>prepareChatImage(file,work.signal)));if(imageWork.current===work&&!work.signal.aborted)setImages(old=>[...old,...prepared].slice(0,MAX_CHAT_IMAGES));}
+  catch(error){if(imageWork.current===work&&!work.signal.aborted)setNotice(error.message);}
+  finally{if(imageWork.current===work){imageWork.current=null;work.abort();setProcessing(false);}}
  }
  function toggleVoice(){
   if(recognition.current){recognition.current.stop();return;}
-  if(!SpeechRecognition)return;
-  const speech=new SpeechRecognition();recognition.current=speech;speech.lang=navigator.language||'en-US';speech.continuous=false;speech.interimResults=false;
-  speech.onresult=event=>{if(recognition.current!==speech)return;let words='';for(let i=event.resultIndex;i<event.results.length;i++)if(event.results[i].isFinal)words+=event.results[i][0].transcript+' ';if(words.trim())setPrompt(old=>old+(old&&!/\s$/.test(old)?' ':'')+words.trim());};
-  speech.onerror=event=>{if(recognition.current===speech&&event.error!=='aborted')setNotice(event.error==='not-allowed'?'Microphone permission was denied. Allow it in your browser settings.':'Dictation unavailable. Try again.');};
-  speech.onend=()=>{if(recognition.current===speech){recognition.current=null;setListening(false);}};
-  try{setNotice('');speech.start();setListening(true);}catch{recognition.current=null;setListening(false);setNotice('Unable to start dictation.');}
+  if(!voiceSupported)return;
+  setNotice('');setListening(true);
+  const session=createDictation({
+   cloud:cloudVoice,onPhase:setVoicePhase,onFallback:()=>setCloudVoice(true),onNotice:setNotice,
+   onText:words=>setPrompt(old=>old+(old&&!/\s$/.test(old)?' ':'')+words),
+   onDone:()=>{if(recognition.current===session){recognition.current=null;setVoicePhase('idle');setListening(false);}}
+  });
+  recognition.current=session;session.start();
  }
  function submit(event){
   event.preventDefault();
-  if(!busy&&!processing&&!listening&&remaining>=0&&onSend(prompt,images)){setPrompt('');setImages([]);setNotice('');}
+  if(!busy&&!blocked&&!imageWork.current&&!processing&&!listening&&remaining>=0&&onSend(prompt,images)){setPrompt('');setImages([]);setNotice('');}
  }
  function handleKey(event){
   if(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229)return;
-  if(event.key==='Escape'&&busy&&!event.repeat){event.preventDefault();onStop();}
-  else if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();if(!busy&&!event.repeat)event.currentTarget.form.requestSubmit();}
+  if(event.key==='Escape'&&recognition.current&&!event.repeat){event.preventDefault();recognition.current.cancel();}
+  else if(event.key==='Escape'&&busy&&!event.repeat){event.preventDefault();onStop();}
+  else if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();if(!busy&&!blocked&&!event.repeat)event.currentTarget.form.requestSubmit();}
  }
  return <div className="composer-wrap">
   {error&&<div className="error" role="alert">{error.message}</div>}
   {notice&&<div className="error" role="alert">{notice}</div>}
+  {recovery&&<div className="composer-recovery" role="status"><div><strong>Message not confirmed</strong><span>{recovery.text}{recovery.images.length?' · '+recovery.images.length+' attached':''}</span></div><button className="secondary" type="button" disabled={busy} onClick={onRetry}>Retry</button><button className="secondary" type="button" disabled={busy} onClick={onDiscard}>Discard</button></div>}
   <form className="composer" onSubmit={submit} onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void attach(e.dataTransfer.files);}}}>
    {images.length>0&&<div className="composer-images">{images.map((url,i)=><div className="composer-image" key={i}><img src={url} alt={'Screenshot '+(i+1)}/><button type="button" aria-label={'Remove screenshot '+(i+1)} onClick={()=>setImages(old=>old.filter((_,j)=>j!==i))}><X size={13}/></button></div>)}</div>}
+   <textarea ref={input} rows={3} value={prompt} aria-label={'Ask about '+title}
+    aria-invalid={remaining<0} onChange={event=>setPrompt(event.target.value)}
+    placeholder={listening?'Dictating…':busy?'Draft a follow-up…':'Ask a question…'} onKeyDown={handleKey} onPaste={e=>{const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();void attach(files);}}}/>
    <div className="composer-row">
     <input type="file" ref={picker} accept={IMAGE_TYPES.join(',')} multiple hidden onChange={e=>{void attach(e.target.files);e.target.value='';}}/>
     <button type="button" className="composer-icon" aria-label="Attach pictures" title="Attach pictures" disabled={processing||images.length>=MAX_CHAT_IMAGES} onClick={()=>picker.current?.click()}>{processing?<LoaderCircle size={19} className="spin"/>:<ImagePlus size={20}/>}</button>
-    <textarea ref={input} rows={1} value={prompt} aria-label={'Ask about '+title}
-     aria-invalid={remaining<0} onChange={event=>setPrompt(event.target.value)}
-     placeholder={listening?'Listening…':busy?'Draft a follow-up…':'Ask about '+title+'…'} onKeyDown={handleKey} onPaste={e=>{const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();void attach(files);}}}/>
-    <button className={'composer-icon voice'+(listening?' listening':'')} type="button" aria-pressed={listening} aria-label={listening?'Stop dictation':'Start dictation'} title={!SpeechRecognition?'Dictation is not supported in this browser':listening?'Stop dictation':'Dictate message'} disabled={!SpeechRecognition} onClick={toggleVoice}>{listening?<MicOff size={19}/>:<Mic size={19}/>}</button>
+    <button className={'composer-icon voice'+(listening?' listening':'')} type="button" aria-pressed={listening} aria-label={voiceAction} title={!voiceSupported?'Dictation is not supported in this browser':voiceAction} disabled={!voiceSupported} onClick={toggleVoice}>{listening?<MicOff size={19}/>:<Mic size={19}/>}</button>
     {busy?<button className="send stop-generation" type="button" onClick={onStop} aria-label="Stop generating" title="Stop generating (Esc)"><Square size={14} fill="currentColor"/></button>
-     :<button className="send" type="submit" disabled={(!prompt.trim()&&!images.length)||remaining<0||processing||listening} aria-label="Send message" title="Send message (Ctrl/⌘ + Enter)"><ArrowUp size={21}/></button>}
+     :<button className="send" type="submit" disabled={(!prompt.trim()&&!images.length)||remaining<0||processing||listening||blocked} aria-label="Send message" title="Send message (Ctrl/⌘ + Enter)"><ArrowUp size={21}/></button>}
    </div>
   </form>
   {remaining<=500&&<div className={'composer-count'+(remaining<0?' invalid':'')} role="status">{remaining<0?'Remove '+(-remaining)+' characters':remaining+' left'}</div>}
-  {listening&&<div className="composer-voice-status" role="status">Listening · Tap the microphone to stop</div>}
+  {listening&&<div className="composer-voice-status" role="status">{({starting:'Starting microphone…',listening:'Listening…',recording:'Recording · OpenRouter fallback',stopping:'Finishing dictation…',transcribing:'Transcribing with OpenRouter…'})[voicePhase]} <button type="button" onClick={toggleVoice}>{voiceAction==='Stop dictation'?'Stop':'Cancel'}</button></div>}
+  {!listening&&cloudVoice&&voiceSupported&&<div className="composer-voice-status">Voice input uses OpenRouter transcription.</div>}
  </div>;
 });
 
-const Transcript=memo(function Transcript({title,scope,game,progress,messages,saved,pendingSources,canSave,onSave,onSend,busy,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
+const Transcript=memo(function Transcript({title,scope,game,progress,messages,saved,pendingSources,canSave,onSave,onSend,busy,blocked,follow,sendVersion,hasOlder,loadingOlder,onLoadOlder}){
  const scroll=useRef(null),content=useRef(null),position=useRef(0),seenSend=useRef(sendVersion),prepend=useRef(null);
  const [detached,setDetached]=useState(()=>!follow.current);
  const pin=()=>{const el=scroll.current;if(el){el.scrollTop=el.scrollHeight;position.current=el.scrollTop;}};
@@ -166,11 +157,11 @@ const Transcript=memo(function Transcript({title,scope,game,progress,messages,sa
   const next=el.scrollHeight-el.clientHeight-el.scrollTop<=96;
   if(next!==follow.current){follow.current=next;setDetached(!next);}
  }
- return <div className="chat-transcript"><div ref={scroll} className="chat-scroll" role="region" aria-label={title+' conversation'} tabIndex={0} onScroll={onScroll}><div ref={content}>{messages.length===0?<ChatWelcome game={game} progress={progress} onSend={onSend} busy={busy}/>:<div className="messages">{hasOlder&&<div className="actions" style={{justifyContent:'center'}}><button className="secondary" disabled={loadingOlder||busy} onClick={loadOlder}>{loadingOlder?'Loading…':'Load earlier messages'}</button></div>}{messages.map(m=>{
+ return <div className="chat-transcript"><div ref={scroll} className="chat-scroll" role="region" aria-label={title+' conversation'} tabIndex={0} onScroll={onScroll}><div ref={content}>{messages.length===0?<ChatWelcome game={game} progress={progress} onSend={onSend} busy={busy||blocked}/>:<div className="messages">{hasOlder&&<div className="actions" style={{justifyContent:'center'}}><button className="secondary" disabled={loadingOlder||busy||blocked} onClick={loadOlder}>{loadingOlder?'Loading…':'Load earlier messages'}</button></div>}{messages.map(m=>{
   const sources=m.parts.find(p=>p.type==='data-sources')?.data,text=chatMessageText(m),ui=m.parts.find(p=>p.type==='data-ui')?.data;
   const active=busy&&m===messages.at(-1)&&m.role==='assistant';
   if(m.role==='assistant'&&!text.trim()&&!ui&&!sources?.length&&!active&&!activitySteps(m).length)return null;
-  return <MessageRow key={m.id} message={m} gameId={game.id} title={title} active={active} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave} busy={busy} onSend={onSend}/>;
+  return <MessageRow key={m.id} message={m} gameId={game.id} title={title} active={active} role={m.role} text={text} ui={ui} sources={sources} saved={sources?.length?saved:EMPTY_SET} pendingSources={sources?.length?pendingSources:EMPTY_SET} canSave={canSave} scope={scope} onSave={onSave} busy={busy||blocked} onSend={onSend}/>;
  })}{busy&&messages.at(-1)?.role!=='assistant'&&<div className="activity" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" aria-hidden="true"/>{chatActivity(messages.at(-1),title)}</div>}</div>}</div></div>{detached&&messages.length>0&&<div className="chat-jump-wrap"><button type="button" className="chat-jump" onClick={jumpToLatest}><ArrowDown size={16} aria-hidden="true"/>Jump to latest</button></div>}</div>;
 });
 
@@ -197,11 +188,13 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
  },[visible,sourcesPending,game.id]);
  const saveSource=useCallback(async source=>{try{const r=await api('/api/games/'+game.id+'/sources',{id:source.id});if(r.status==='review')setPendingSources(old=>new Set(old).add(source.url));else setSaved(old=>new Set(old).add(source.url));notify(r.status==='review'?'Submitted for community review':'Source saved to knowledge');}catch(e){notify(e.message);}},[game.id,notify]);
  const [sendVersion,setSendVersion]=useState(0),[loadingOlder,setLoadingOlder]=useState(false),chatVersion=useRef(0),reconciledVersion=useRef(-1),reconciling=useRef(false),appliedState=useRef(state.messages),chatPerf=useRef(null),follow=useRef(true),sending=useRef(false);
- const initialMessages=useMemo(()=>toChatMessages(state.messages),[state.messages]);
+ const sessionImages=useRef(new Map()),pendingSend=useRef(null);
+ const [recovery,setRecovery]=useState(null),[awaitingConfirmation,setAwaitingConfirmation]=useState(false);
+ const initialMessages=useMemo(()=>toChatMessages(state.messages,sessionImages.current),[state.messages]);
  const [transport]=useState(()=>new DefaultChatTransport({
   api:'/api/games/'+game.id+'/chat',
   fetch:async(...args)=>{const trace=chatPerf.current,response=await apiFetch(...args);captureTrace(trace,response);return response;},
-  prepareSendMessagesRequest:({messages})=>({body:{message:messages.at(-1).parts.filter(p=>p.type==='text').map(p=>p.text).join(''),images:messages.at(-1).parts.filter(p=>p.type==='file').map(p=>p.url),requestId:crypto.randomUUID()}})
+  prepareSendMessagesRequest:()=>{const draft=pendingSend.current;if(!draft)throw Error('No pending message');return {body:{message:draft.text,images:draft.images.length?draft.images:draft.contextImages,contextImageMessageId:draft.contextImageMessageId,requestId:draft.requestId}};}
  }));
  const {messages,sendMessage,status,error,clearError,setMessages,stop}=useChat({
   id:game.id,transport,experimental_throttle:32,messages:initialMessages,
@@ -231,29 +224,55 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
   appliedState.current=state.messages;setMessages(initialMessages);
  },[initialMessages,state.messages,busy,setMessages]);
  async function reconcile(){
-  const version=chatVersion.current;
-  if(reconciledVersion.current===version)return;
+  const version=chatVersion.current,draft=pendingSend.current;
+  if(!draft||reconciledVersion.current===version)return;
   reconciledVersion.current=version;reconciling.current=true;
-  const value=await onLoadMessages(game.id,'after',sessionEpoch);
-  if(version===chatVersion.current){reconciling.current=false;if(value?.gameId===game.id){appliedState.current=value.messages;setMessages(toChatMessages(value.messages));}}
+  let value;
+  try{value=await onLoadMessages(game.id,'after',sessionEpoch);}
+  catch{/* The retry retains the same request id when confirmation is unavailable. */}
+  finally{
+   if(version===chatVersion.current){
+    reconciling.current=false;pendingSend.current=null;setAwaitingConfirmation(false);
+    const confirmed=value?.gameId===game.id&&value.messages.some(m=>m.request_id===draft.requestId);
+    if(confirmed&&draft.images.length){
+     const cache=sessionImages.current;cache.set(draft.requestId,draft.images);
+     // Retain only three screenshot groups per game, in browser memory.
+     while(cache.size>3)cache.delete(cache.keys().next().value);
+    }
+    setRecovery(confirmed?null:draft);
+    if(value?.gameId===game.id){appliedState.current=value.messages;setMessages(toChatMessages(value.messages,sessionImages.current));}
+    else setMessages(toChatMessages(appliedState.current,sessionImages.current));
+   }
+  }
   void onMemoryRefresh(game.id,sessionEpoch);
  }
  async function loadOlder(){
-  if(loadingOlder||busy)return false;
+  if(loadingOlder||busy||reconciling.current||pendingSend.current)return false;
   setLoadingOlder(true);const version=chatVersion.current,previous=state.messages[0]?.id;
   try{
    const value=await onLoadMessages(game.id,'before',sessionEpoch);
-   if(value?.gameId===game.id&&version===chatVersion.current){appliedState.current=value.messages;setMessages(toChatMessages(value.messages));return value.messages[0]?.id!==previous;}
+   if(value?.gameId===game.id&&version===chatVersion.current){appliedState.current=value.messages;setMessages(toChatMessages(value.messages,sessionImages.current));return value.messages[0]?.id!==previous;}
    return false;
   }finally{setLoadingOlder(false);}
  }
- const send=useCallback((question,images=[])=>{
-  const q=question.trim()||(images.length?'What can you tell me about these gameplay screenshots?':'');if(!q||busy||sending.current)return false;
+ const startSend=useCallback(draft=>{
+  if(busy||sending.current||reconciling.current||pendingSend.current)return false;
+  pendingSend.current=draft;setRecovery(null);setAwaitingConfirmation(true);
   void Markdown.preload().catch(()=>{});sending.current=true;chatVersion.current++;chatPerf.current=beginPerf('chat-client');follow.current=true;setSendVersion(v=>v+1);clearError();
-  void sendMessage({text:q,...(images.length?{files:images.map((url,i)=>({type:'file',mediaType:imageDataType(url),filename:'Screenshot '+(i+1),url}))}:{})}).catch(e=>{finishPerf(chatPerf.current,'error');chatPerf.current=null;notify(e.message);}).finally(()=>{sending.current=false;});
+  void sendMessage({text:draft.text,...(draft.images.length?{files:draft.images.map((url,i)=>({type:'file',mediaType:imageDataType(url),filename:'Screenshot '+(i+1),url}))}:{})})
+   .catch(e=>{finishPerf(chatPerf.current,'error');chatPerf.current=null;notify(e.message);void reconcile();})
+   .finally(()=>{sending.current=false;});
   return true;
- },[busy,clearError,sendMessage,notify]);
+ },[busy,clearError,sendMessage,notify,onLoadMessages,game.id,sessionEpoch]);
+ const send=useCallback((question,images=[])=>{
+  const text=question.trim()||(images.length?'What can you tell me about these gameplay screenshots?':'');
+  if(!text||recovery)return false;
+  const recent=!images.length&&state.messages.slice(-5).findLast(m=>m.role==='user'&&BigInt(m.id)>BigInt(state.memory_reset_message_id||0)&&sessionImages.current.has(m.request_id));
+  return startSend({text,images,contextImages:recent?sessionImages.current.get(recent.request_id):[],contextImageMessageId:recent?String(recent.id):undefined,requestId:crypto.randomUUID()});
+ },[startSend,state.messages,state.memory_reset_message_id,recovery]);
+ const retry=()=>{if(recovery)startSend(recovery);};
+ const discard=()=>{setRecovery(null);clearError();};
  // Keep the SDK controller subscribed outside Activity. Hidden presentation
  // trees preserve drafts and checklist state but don't run layout effects.
- return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript game={game} progress={state.progress} title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} busy={busy} follow={follow} sendVersion={sendVersion} hasOlder={Boolean(state.nextBefore)} loadingOlder={loadingOlder} onLoadOlder={loadOlder}/><Composer title={game.title} busy={busy} error={error} onSend={send} onStop={stop}/></Activity></div>;
+ return <div className="chat"><Activity mode={visible?'visible':'hidden'}><Transcript game={game} progress={state.progress} title={game.title} scope={game.scope} messages={messages} saved={saved} pendingSources={pendingSources} canSave={canSave} onSave={saveSource} onSend={send} busy={busy} blocked={awaitingConfirmation||Boolean(recovery)} follow={follow} sendVersion={sendVersion} hasOlder={Boolean(state.nextBefore)} loadingOlder={loadingOlder} onLoadOlder={loadOlder}/><Composer title={game.title} busy={busy} blocked={awaitingConfirmation||Boolean(recovery)} error={error} onSend={send} onStop={stop} recovery={recovery} onRetry={retry} onDiscard={discard}/></Activity></div>;
 });

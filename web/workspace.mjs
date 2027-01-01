@@ -27,8 +27,8 @@ export function putGameState(states,game,value){
  return {...states,[game]:value};
 }
 
-export function toChatMessages(messages=[]){
- return (messages||[]).map((m,i)=>({id:String(m.id??i),role:m.role,parts:[{type:'text',text:m.content},...(m.image_count?[{type:'data-attachments',data:{count:m.image_count}}]:[]),...(m.activity?.length?[{type:'data-activity',data:m.activity}]:[]),...(m.ui?[{type:'data-ui',data:m.ui}]:[]),...(m.live_sources?.length?[{type:'data-sources',data:m.live_sources}]:[])]}));
+export function toChatMessages(messages=[],sessionImages){
+ return (messages||[]).map((m,i)=>({id:String(m.id??i),role:m.role,parts:[{type:'text',text:m.content},/* Legacy history metadata is accepted during deploy, but never used to fetch images. */...(m.image_count?[{type:'data-attachments',data:{count:m.image_count}}]:[]),...(sessionImages?.get(m.request_id)||[]).map((url,i)=>({type:'file',mediaType:url.slice(5,url.indexOf(';')),filename:'Screenshot '+(i+1),url})),...(m.activity?.length?[{type:'data-activity',data:m.activity}]:[]),...(m.ui?[{type:'data-ui',data:m.ui}]:[]),...(m.live_sources?.length?[{type:'data-sources',data:m.live_sources}]:[])]}));
 }
 
 // A live assistant message can contain abandoned tool-turn text parts. Persisted

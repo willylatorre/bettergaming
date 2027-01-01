@@ -28,6 +28,7 @@ jobs:
         run: |
           npx --no-install cap add ios --packagemanager SPM
           npx --no-install cap sync ios
+          node scripts/configure-microphone.mjs
       - name: Compile unsigned iOS simulator application
         working-directory: mobile
         run: |
