@@ -10,7 +10,7 @@ export function preloadOnIntent(view){
  if(view&&!navigator.connection?.saveData)void view.preload().catch(()=>{});
 }
 export class ViewBoundary extends React.Component{
- state={failed:false};
- static getDerivedStateFromError(){return {failed:true};}
- render(){return this.state.failed?(this.props.fallback??<div className="content" role="alert"><p>Unable to load this screen.</p><button className="secondary" onClick={()=>location.reload()}>Reload page</button></div>):this.props.children;}
+ state={failed:false,chunk:false};
+ static getDerivedStateFromError(error){return {failed:true,chunk:/dynamically imported module|importing a module script|loading chunk|module script|preload CSS/i.test(String(error?.message||error))};}
+ render(){return this.state.failed?(this.props.fallback??<div className="content" role="alert"><p>{this.state.chunk?'This screen could not load. A new version may be available.':'Unable to load this screen.'}</p><button className="secondary" onClick={()=>location.reload()}>Reload page</button></div>):this.props.children;}
 }

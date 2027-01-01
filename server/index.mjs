@@ -14,6 +14,7 @@ import {collectActivity} from '../shared/chat-activity.mjs';
 import { createChatStream } from './chat-stream.mjs';
 import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
+import {hashedAsset,retainedAsset,publishWebAssets} from './web-assets.mjs';
 import { z } from 'zod';
 import { db,query,init,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
@@ -47,7 +48,10 @@ if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_
 // initialization have succeeded. Serialize startup against other replicas.
 await withDatabaseLock(STARTUP_LOCK,async()=>{await init();await initAuth();});
 if(process.env.NODE_ENV==='production'&&!(await stat(resolve('dist/index.html'))).isFile())throw Error('Missing production web build');
+// Copy immutable assets into the shared volume before the new instance is ready.
+await publishWebAssets();
 const lifecycle=createLifecycle(db);
+if(process.env.WEB_ASSET_CACHE_DIR)lifecycle.schedule('Web asset retention refresh failed',publishWebAssets,24*60*60*1000);
 if(communityGitEnabled()){
  lifecycle.schedule('Knowledge Git sync failed; retaining last valid snapshot',syncKnowledge,60000);
  lifecycle.schedule('Publication tick failed',publicationTick,5000);
@@ -67,8 +71,25 @@ const proposalInput=z.discriminatedUnion('kind',[
 ]);
 const requiredSummaryPage=params=>{params.set('summary','1');if(!params.has('offset'))params.set('offset','0');return summaryPage(params);};
 const activeChats=new Set();
-const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.woff2':'font/woff2'};
-async function staticFile(req,res,path){const root=resolve('dist');const abs=resolve(root,'.'+path);if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});let file=abs;try{if(!(await stat(file)).isFile())file=resolve(root,'index.html');}catch{file=resolve(root,'index.html');}try{const data=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':file.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache'});res.end(data);}catch{json(res,503,{error:'Run npm run build first.'});}}
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.gif':'image/gif','.avif':'image/avif','.webmanifest':'application/manifest+json','.woff':'font/woff','.woff2':'font/woff2','.wasm':'application/wasm'};
+async function staticFile(req,res,path){
+ const root=resolve('dist'),abs=resolve(root,'.'+path);
+ if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});
+ if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Method not allowed'});
+ const read=async file=>{if(!file)return null;try{return await readFile(file);}catch(error){if(!['ENOENT','EISDIR','ENOTDIR'].includes(error.code))throw error;return null;}};
+ let file=abs,data=await read(file);
+ if(data===null){
+  file=retainedAsset(path);data=await read(file);
+ }
+ if(data===null){
+  // Missing chunks and other assets are never HTML, even during a rollout.
+  if(path==='/assets'||path.startsWith('/assets/')||extname(path)||req.headers.accept&&!String(req.headers.accept).includes('text/html')&&!String(req.headers.accept).includes('*/*'))return json(res,404,{error:'Asset not found'});
+  file=resolve(root,'index.html');data=await read(file);
+  if(data===null)return json(res,503,{error:'Run npm run build first.'});
+ }
+ res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':hashedAsset(path)?'public, max-age=31536000, immutable':'no-cache','Content-Length':data.length});
+ res.end(req.method==='HEAD'?undefined:data);
+}
 const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async()=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://imgs.search.brave.com https://www.jp.square-enix.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
  if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000');

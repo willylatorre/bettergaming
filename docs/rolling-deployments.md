@@ -98,3 +98,10 @@ approves removal.
   overlap. Old browsers may need to refresh if a lazy chunk is no longer present
   in the new build. A rolling replacement is not a hard zero-downtime guarantee
   for in-flight SSE, provider calls, resource exhaustion or incompatible releases.
+
+
+### Frontend assets across rolling deployments
+
+The Docker image publishes content-hashed Vite assets to `WEB_ASSET_CACHE_DIR` before listening. Compose uses `/data/knowledge/web-assets` inside the existing persistent knowledge volume; share that writable directory between overlapping replicas. Non-Compose deployments can set another shared writable directory (unset to disable retention). Current builds refresh daily; inactive hashes are retained for 14 days. Missing assets return 404, never the SPA HTML. A failed lazy import offers a deliberate reload rather than automatically discarding an unsent chat draft.
+
+The first deployment introducing this feature cannot make the previous, unmodified container read the shared cache or retroactively publish its assets. Subsequent deployments with the shared directory support both old and new hashed URLs during overlap. Do not delete the volume or its web asset cache as part of a rolling update.

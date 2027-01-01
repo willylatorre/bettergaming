@@ -7,6 +7,7 @@ RUN npm run build && npm prune --omit=dev
 FROM node:24-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production
+ENV WEB_ASSET_CACHE_DIR=/data/knowledge/web-assets
 # Admin-only YouTube transcript extraction (captions/audio) and audio compression.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv ca-certificates git \
