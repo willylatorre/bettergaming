@@ -1,0 +1,54 @@
+/* Generated gameplay layouts: emphasize the decision and its supporting data,
+   not long strings in colored pills. Loaded only with the JSON renderer. */
+.upgrade-groups{display:grid;gap:14px}
+.upgrade-group{min-width:0}
+.upgrade-group+.upgrade-group{border-top:1px solid var(--border);padding-top:12px}
+.upgrade-group-heading,.loadout-heading{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:4px 8px;margin-bottom:7px}
+.upgrade-group-heading h4,.loadout-heading strong{margin:0;font-size:15px;color:#eef1ee}
+.upgrade-group-heading>span,.loadout-heading>span{color:var(--muted);font-size:12px}
+.upgrade-list,.ranked-choices,.metric-comparison{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.upgrade-row{min-width:0;padding:10px 11px;background:#111419;border-radius:9px;border-left:2px solid #444b55}
+.upgrade-row:has(.upgrade-priority.now){border-left-color:var(--lime)}
+.upgrade-heading,.choice-heading,.metric-row-heading{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:3px 9px;min-width:0}
+.upgrade-heading>strong,.choice-heading>strong,.metric-row-heading>strong{font-size:14px;color:#eef1ee;min-width:0;overflow-wrap:anywhere}
+.upgrade-priority,.choice-verdict{font-size:10px;font-weight:650;line-height:1.5;padding:2px 6px;border-radius:4px;background:#2c323b;color:#c3cbd6;overflow-wrap:anywhere}
+.upgrade-priority.now{color:var(--lime);background:#263824}
+.upgrade-priority.next{color:#b9d5ff;background:#253447}
+.upgrade-priority.later{color:#ebc991;background:#403524}
+.upgrade-priority.keep{color:#b8bfca;background:#2c323b}
+.upgrade-values{display:flex;align-items:center;flex-wrap:wrap;gap:4px 7px;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.upgrade-values strong{color:var(--lime);font-weight:700}
+.upgrade-current{overflow-wrap:anywhere}
+.upgrade-values svg{flex:none;color:#7c8994}
+.upgrade-cost{font-size:11px;color:#aeb8c3;margin-left:auto}
+.upgrade-row p,.choice-content p,.loadout-slot p,.metric-comparison p{font-size:12px;line-height:1.5;color:#bcc4ce;margin:4px 0 0;overflow-wrap:anywhere}
+.ranked-choices{gap:0}
+.ranked-choices>li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;align-items:start;padding:10px 0}
+.ranked-choices>li:first-child{padding-top:0}
+.ranked-choices>li+li{border-top:1px solid var(--border)}
+.choice-index{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:#2b3139;color:#c8ced7;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+.ranked-choices>li:first-child .choice-index{background:#293824;color:var(--lime)}
+.choice-verdict{color:#cde8b1;background:#263126}
+.choice-content .choice-tradeoff{color:#bfc0b5}
+.choice-tradeoff strong{font-weight:600;color:#e0c99f}
+.loadout-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:7px;margin:0}
+.loadout-slot{background:#111419;border:1px solid #30363e;border-radius:9px;padding:10px;min-width:0}
+.loadout-slot dt{font-size:11px;color:var(--muted);margin-bottom:3px}
+.loadout-slot dd{margin:0;min-width:0}
+.loadout-slot dd>strong{color:#e9ede8;font-size:14px;overflow-wrap:anywhere}
+.loadout-slot .loadout-alternative{color:#a5b6c9}
+.metric-label{font-size:12px;color:var(--muted);margin-bottom:10px}
+.metric-comparison{gap:12px}
+.metric-row-heading>span{color:#e7ecdF;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.metric-track{height:8px;background:#2a3038;border-radius:4px;overflow:hidden;margin-top:5px}
+.metric-track>div{height:100%;background:var(--lime);border-radius:4px}
+@media(max-width:600px){
+ .upgrade-row{padding:8px 9px}
+ .upgrade-groups{gap:10px}
+ .loadout-grid{grid-template-columns:1fr}
+}
+/* Historical progression specs remain valid; longer labels render as
+   compact text steps instead of large green rectangles. */
+.progression-steps li{min-width:0;align-items:baseline}
+.progression-steps li>svg{flex:none}
+.progression-steps li span{background:#ffffff07;color:#d9dfe5;padding:4px 7px;min-width:0}

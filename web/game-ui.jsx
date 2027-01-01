@@ -2,8 +2,9 @@ import React,{useMemo,useState} from 'react';
 import {defineRegistry,JSONUIProvider,Renderer} from '@json-render/react';
 import {Checkbox,CheckboxIndicator} from '@ui-sdk/react/checkbox';
 import {Accordion,AccordionHeader,AccordionItem,AccordionPanel,AccordionTrigger} from '@ui-sdk/react/accordion';
-import {ArrowRight,Check,ChevronDown,Shield,Users,Swords,Route,ListChecks,BookOpen,UserRound,Milestone,Table2} from 'lucide-react';
+import {ArrowRight,Check,ChevronDown,Shield,Users,Swords,Route,ListChecks,BookOpen,UserRound,Milestone,Table2,TrendingUp,ListOrdered,Package,ChartNoAxesColumn} from 'lucide-react';
 import {gameCatalog,normalizeUi} from '../server/ui.mjs';
+import './game-widgets.css';
 
 function Widget({title,icon:Icon,children}){
  return <section className="game-widget"><div className="game-widget-heading"><Icon size={17} aria-hidden="true"/><h3>{title}</h3></div>{children}</section>;
@@ -41,6 +42,33 @@ function ProgressionTimeline({props}){
 function BossStrategy({props}){
  return <Widget title={props.title} icon={Shield}><Accordion defaultValue={['phase-0']} className="boss-phases">{props.phases.map((phase,i)=><AccordionItem key={i} value={'phase-'+i} className="boss-phase"><AccordionHeader className="boss-phase-header"><AccordionTrigger className="boss-phase-trigger"><span>{phase.name}</span><ChevronDown size={16} aria-hidden="true"/></AccordionTrigger></AccordionHeader><AccordionPanel className="boss-phase-panel"><ul>{phase.details.map((detail,j)=><li key={j}>{detail}</li>)}</ul></AccordionPanel></AccordionItem>)}</Accordion></Widget>;
 }
+const priorityLabels={now:'Do now',next:'Next',later:'Later',keep:'Keep'};
+function UpgradePlan({props}){
+ return <Widget title={props.title} icon={TrendingUp}><div className="upgrade-groups">{props.groups.map((group,i)=><section className="upgrade-group" key={i}>
+  <div className="upgrade-group-heading"><h4>{group.name}</h4>{group.role&&<span>{group.role}</span>}</div>
+  <ul className="upgrade-list">{group.upgrades.map((upgrade,j)=><li key={j} className="upgrade-row">
+   <div className="upgrade-heading"><strong>{upgrade.name}</strong><span className={'upgrade-priority '+upgrade.priority}>{priorityLabels[upgrade.priority]}</span></div>
+   <div className="upgrade-values"><span className="upgrade-current">{upgrade.current}</span>{upgrade.priority!=='keep'&&<><ArrowRight size={14} aria-label="to"/><strong>{upgrade.target}</strong></>}{upgrade.cost&&<span className="upgrade-cost">{upgrade.cost}</span>}</div>
+   <p>{upgrade.benefit}</p>
+  </li>)}</ul>
+ </section>)}</div></Widget>;
+}
+function RankedChoices({props}){
+ return <Widget title={props.title} icon={ListOrdered}><ol className="ranked-choices">{props.items.map((item,i)=><li key={i}>
+  <span className="choice-index" aria-hidden="true">{i+1}</span><div className="choice-content"><div className="choice-heading"><strong>{item.name}</strong>{item.verdict&&<span className="choice-verdict">{item.verdict}</span>}</div><p>{item.reason}</p>{item.tradeoff&&<p className="choice-tradeoff"><strong>Tradeoff:</strong> {item.tradeoff}</p>}</div>
+ </li>)}</ol></Widget>;
+}
+function Loadout({props}){
+ return <Widget title={props.title} icon={Package}><div className="loadout-heading"><strong>{props.name}</strong>{props.role&&<span>{props.role}</span>}</div><dl className="loadout-grid">{props.slots.map((slot,i)=><div key={i} className="loadout-slot"><dt>{slot.slot}</dt><dd><strong>{slot.item}</strong>{slot.note&&<p>{slot.note}</p>}{slot.alternative&&<p className="loadout-alternative">Alternative: {slot.alternative}</p>}</dd></div>)}</dl></Widget>;
+}
+const metricNumber=new Intl.NumberFormat(undefined,{maximumSignificantDigits:15});
+function MetricComparison({props}){
+ const max=Math.max(...props.items.map(item=>item.value),1e-12);
+ return <Widget title={props.title} icon={ChartNoAxesColumn}><div className="metric-label">{props.metric}{props.unit&&' · '+props.unit}</div><ul className="metric-comparison">{props.items.map((item,i)=><li key={i}>
+  <div className="metric-row-heading"><strong>{item.name}</strong><span>{metricNumber.format(item.value)}{props.unit&&' '+props.unit}</span></div>
+  <div className="metric-track" aria-hidden="true"><div style={{width:(item.value/max*100)+'%'}}/></div>{item.note&&<p>{item.note}</p>}
+ </li>)}</ul></Widget>;
+}
 function QuestChecklist({props}){
  const [checked,setChecked]=useState(()=>new Set());
  const completed=props.items.filter((_,i)=>checked.has(i)).length;
@@ -52,7 +80,7 @@ function QuestChecklist({props}){
 }
 const {registry}=defineRegistry(gameCatalog,{components:{
  Stack:({children})=><div className="game-widget-stack">{children}</div>,
- FactCard,Table,PartyBuild,CharacterProfile,EquipmentComparison,ProgressionPath,RouteStepper,ProgressionTimeline,BossStrategy,QuestChecklist
+ FactCard,Table,PartyBuild,CharacterProfile,EquipmentComparison,ProgressionPath,RouteStepper,ProgressionTimeline,BossStrategy,QuestChecklist,UpgradePlan,RankedChoices,Loadout,MetricComparison
 }});
 export function Generative({ui}){
  const spec=useMemo(()=>normalizeUi(ui),[ui]);

@@ -43,7 +43,7 @@
 @media (hover:hover) {
  .chat-jump:hover { border-color: var(--lime); }
 }
-/* One input group with a full-width, three-line writing area and action row. */
+/* Full-width writing area while editing; a single row when idle on mobile. */
 .chat .composer { padding:8px; border-radius:22px; }
 .chat .composer:focus-within { border-color:var(--lime); outline:none; }
 .chat .composer > textarea {
@@ -83,6 +83,12 @@
 .research-state.done { color:var(--lime); }
 .research-state.error { color:#ffb6a8; }
 @media(max-width:760px) {
+ .chat .composer > textarea { min-height:36px; }
+ .chat .composer.composer-focused > textarea { min-height:84px; }
+ .chat .composer.composer-compact { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px; padding:5px 6px; }
+ .chat .composer.composer-compact > textarea { min-height:44px; max-height:44px; padding:10px 6px; }
+ .chat .composer.composer-compact .composer-row { margin-top:0; gap:2px; }
+ .chat .composer.composer-compact .composer-row .voice { margin-left:0; }
  .composer-icon { width:44px; height:44px; }
  .chat .composer .send { min-width:44px; min-height:44px; }
 }
