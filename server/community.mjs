@@ -196,6 +196,18 @@ export async function submitProposal(player,gameId,input){
  const result=await transaction(async sql=>{
   const game=(await sql('SELECT * FROM games WHERE id=$1 FOR UPDATE',[gameId])).rows[0];
   if(!game||game.scope!=='community'||game.publication!=='published')throw failure('Game not found',404);
+  if(input.revisionOf){
+   // Lock the original before checking for a successor so retries and concurrent
+   // submissions cannot create branches or reuse someone else's review.
+   const parent=(await sql("SELECT id,status FROM knowledge_proposals WHERE id=$1 AND author_player_id=$2 AND game_id=$3 AND path=$4 AND kind=$5 FOR UPDATE",[input.revisionOf,player,gameId,input.path,kind])).rows[0];
+   if(!parent)throw failure('Contribution to revise not found.',404);
+   if(parent.status!=='changes_requested')throw failure('This contribution is not awaiting changes.',409);
+   const child=(await sql('SELECT id,status FROM knowledge_proposals WHERE revision_of=$1',[parent.id])).rows[0];
+   if(child){
+    if(child.status==='pending')return {id:child.id,status:child.status,duplicate:true};
+    throw failure('A revised contribution was already submitted for this version.',409);
+   }
+  }
   const current=await documentFor(sql,gameId,input.path,game,{lock:true});
   if(!current)throw failure('Document not found',404);
   if(kind==='edit'){
@@ -211,12 +223,12 @@ export async function submitProposal(player,gameId,input){
   if(kind==='edit'){dupParams.push(input.markdown);dupCondition+=' AND body_markdown=$6';}
   else if(kind==='note'){dupParams.push(input.note);dupCondition+=' AND note_text=$6';}
   else{dupParams.push(input.reason,input.note);dupCondition+=' AND report_reason=$6 AND note_text=$7';}
-  const existing=(await sql('SELECT id FROM knowledge_proposals WHERE '+dupCondition+' ORDER BY created_at DESC LIMIT 1',dupParams)).rows[0];
-  if(existing)return {id:existing.id,status:'pending',duplicate:true};
+  const existing=input.revisionOf?null:(await sql('SELECT id FROM knowledge_proposals WHERE '+dupCondition+' ORDER BY created_at DESC LIMIT 1',dupParams)).rows[0];
+  if(existing&&!input.revisionOf)return {id:existing.id,status:'pending',duplicate:true};
   const summary=kind==='edit'?(String(input.summary||'').trim().slice(0,1000)||'Edit '+input.path):kind==='note'?('Note on '+input.path):('Report: '+String(input.reason||'other').replaceAll('_',' '));
   const id=randomUUID();
-  await sql("INSERT INTO knowledge_proposals(id,game_id,path,kind,base_revision,summary,body_markdown,note_text,quoted_text,report_reason,source_url,author_player_id,license_granted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
-   [id,gameId,input.path,kind,current.revision,summary,kind==='edit'?input.markdown:null,kind==='edit'?null:input.note,kind==='edit'?null:(input.quotedText||''),kind==='report'?input.reason:null,input.source||'',player,kind!=='report'&&input.licenseGranted===true]);
+  await sql("INSERT INTO knowledge_proposals(id,game_id,path,kind,base_revision,summary,body_markdown,note_text,quoted_text,report_reason,source_url,author_player_id,license_granted,revision_of) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+   [id,gameId,input.path,kind,current.revision,summary,kind==='edit'?input.markdown:null,kind==='edit'?null:input.note,kind==='edit'?null:(input.quotedText||''),kind==='report'?input.reason:null,input.source||'',player,kind!=='report'&&input.licenseGranted===true,input.revisionOf||null]);
   if(gitBacked(game)&&kind==='edit')await sql('UPDATE knowledge_proposals SET git_base_markdown=$2 WHERE id=$1',[id,current.markdown]);
   return {id,status:'pending',duplicate:false};
  });
@@ -231,19 +243,21 @@ export async function submitProposal(player,gameId,input){
 export async function listProposals({gameId=null,viewerId=null,includeAll=false,summaryOnly=false,id=null,page=null,sql=query}={}){
  const values=[viewerId||null];
  let where="g.scope='community' AND g.publication='published'";
- if(!includeAll)where+=" AND kp.status IN ('pending','changes_requested')";
+ if(!includeAll){where+=" AND kp.status IN ('pending','changes_requested')";if(!id)where+=' AND revised.id IS NULL';}
  if(gameId){values.push(gameId);where+=' AND kp.game_id=$'+values.length;}
  if(id){values.push(id);where+=' AND kp.id=$'+values.length;}
  const git=communityGitEnabled();
+ const revisionDetail=summaryOnly?'':",kp.revision_of,COALESCE(kp.author_player_id=$1,false) AS is_author,CASE WHEN "+(includeAll?'true':"revised.status IN ('pending','changes_requested')")+' THEN revised.id ELSE NULL END AS replacement_id';
  const detail=summaryOnly?'':git?",kp.body_markdown,kp.note_text,kp.quoted_text,kp.git_base_markdown AS base_markdown":",kp.body_markdown,kp.note_text,kp.quoted_text,d.markdown AS current_markdown,COALESCE(dr.markdown,CASE WHEN d.revision=kp.base_revision THEN d.markdown END) AS base_markdown";
  const revisionJoin=summaryOnly||git?'':'LEFT JOIN document_revisions dr ON dr.game_id=kp.game_id AND dr.path=kp.path AND dr.revision=kp.base_revision';
- const projection=`SELECT kp.id,kp.game_id,g.title AS game_title,kp.path,kp.kind,kp.base_revision,kp.summary,kp.report_reason,kp.source_url,kp.license_granted,kp.status,kp.ai_assessment,kp.merged_revision,kp.created_at,kp.updated_at,kp.reviewed_at,kp.review_reason,
+ const projection=`SELECT kp.id,kp.game_id,g.title AS game_title,kp.path,kp.kind,kp.base_revision,kp.summary,kp.report_reason,kp.source_url,kp.license_granted,kp.status,kp.ai_assessment,kp.merged_revision,kp.created_at,kp.updated_at,kp.reviewed_at,kp.review_reason,(revised.id IS NOT NULL) AS revised${revisionDetail},
   COALESCE(p.username,'Contributor') AS author,COALESCE(reviewer.username,CASE WHEN kp.reviewed_by IS NOT NULL THEN 'Reviewer' END) AS reviewer,${git?'NULL::int':'d.revision'} AS current_revision${detail}${git?",cp.status AS publication_status,cp.pr_number AS pr_number,cp.error AS publication_error":''},
   (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=1) AS upvotes,
   (SELECT count(*)::int FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.value=-1) AS downvotes,
   COALESCE((SELECT v.value FROM knowledge_proposal_votes v WHERE v.proposal_id=kp.id AND v.player_id=$1),0) AS my_vote
   FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id JOIN players p ON p.id=kp.author_player_id
   LEFT JOIN players reviewer ON reviewer.id=kp.reviewed_by
+  LEFT JOIN knowledge_proposals revised ON revised.revision_of=kp.id
   ${git?'LEFT JOIN community_publications cp ON cp.id=kp.id':'LEFT JOIN documents d ON d.game_id=kp.game_id AND d.path=kp.path'}
   ${revisionJoin}
   WHERE ${where}`;
@@ -280,7 +294,7 @@ export async function addProposalComment(id,player,message){
  return transaction(async sql=>{
   const row=(await sql("SELECT kp.status FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id WHERE kp.id=$1 AND g.scope='community' AND g.publication='published' FOR UPDATE OF kp",[id])).rows[0];
   if(!row)throw failure('Contribution not found',404);
-  if(!['pending','changes_requested'].includes(row.status)||communityGitEnabled()&&await publicationStatus(id,sql))throw failure('Discussion is closed.',409);
+  if(!['pending','changes_requested'].includes(row.status)||communityGitEnabled()&&await publicationStatus(id,sql)||(await sql('SELECT 1 FROM knowledge_proposals WHERE revision_of=$1',[id])).rowCount)throw failure('Discussion is closed.',409);
   return (await sql(`WITH inserted AS (
    INSERT INTO knowledge_proposal_comments(proposal_id,player_id,message) VALUES($1,$2,$3)
    RETURNING id,player_id,message,created_at

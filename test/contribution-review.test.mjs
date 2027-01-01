@@ -16,10 +16,13 @@ test('summary excludes draft bodies, detail uses the immutable base revision, an
  await listProposals({summaryOnly:true,sql});
  assert.doesNotMatch(calls[0].statement,/body_markdown|dr\.markdown|current_markdown/);
  assert.match(calls[0].statement,/upvotes::float/);
+ assert.match(calls[0].statement,/revised.id IS NULL/);
  await readProposal('p',{id:'viewer',admin:false},sql);
  assert.match(calls[1].statement,/dr\.revision=kp\.base_revision/);
  assert.match(calls[1].statement,/kp\.status IN \('pending','changes_requested'\)/);
  assert.deepEqual(calls[1].params,['viewer','p']);
+ assert.doesNotMatch(calls[1].statement,/AND revised.id IS NULL/);
+ assert.match(calls[1].statement,/CASE WHEN revised.status IN \('pending','changes_requested'\) THEN revised.id ELSE NULL END AS replacement_id/);
  await readProposal('p',{id:'admin',admin:true},sql);
  assert.doesNotMatch(calls[2].statement,/kp\.status IN \('pending','changes_requested'\)/);
  await assert.rejects(readProposal('p',null,async()=>({rows:[]})),/not found/);

@@ -1,4 +1,5 @@
 export function reviewState(item){
+ if(item.status==='changes_requested'&&item.revised)return 'revised';
  if(!['pending','review'].includes(item.status))return item.status;
  if(item.publication_status){
   if(item.publication_status==='synced')return 'done';
