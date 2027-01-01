@@ -77,3 +77,27 @@
  .equipment-option dt { color: var(--muted); }
  .equipment-option dd { margin: 0; }
 }
+
+.game-detail-context { margin: 0 0 8px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.game-detail-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 7px; }
+.game-detail-list > li, .game-breakpoints > div, .game-rotation > div {
+ min-width: 0; padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px; background: #111419; overflow-wrap: anywhere;
+}
+.game-detail-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 8px; font-size: 14px; }
+.game-detail-tag { color: #c6cdd6; background: #2c323b; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
+.game-detail-tag.met, .game-detail-tag.spend { color: var(--lime); background: #263824; }
+.game-detail-tag.missing { color: #ebc991; background: #403524; }
+.game-detail-tag.save { color: #b9d5ff; background: #253447; }
+.game-detail-list p, .game-breakpoints p { margin: 4px 0 0; color: #bcc4ce; font-size: 13px; line-height: 1.45; }
+.game-detail-foot { margin: 10px 0 0; padding-inline-start: 9px; border-inline-start: 2px solid var(--lime); font-size: 13px; overflow-wrap: anywhere; }
+.game-detail-facts { display: grid; gap: 3px; margin: 7px 0 0; font-size: 12px; }
+.game-detail-facts > div { display: flex; flex-wrap: wrap; gap: 2px 7px; }
+.game-detail-facts dt { color: var(--muted); }
+.game-detail-facts dd, .game-breakpoints dd { margin: 0; min-width: 0; }
+.game-breakpoints { display: grid; gap: 7px; margin: 0; }
+.game-breakpoints > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px; font-size: 13px; }
+.game-breakpoints dt { color: var(--lime); font-weight: 650; }
+.game-rotation { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 7px; }
+.game-rotation h4 { margin: 0; color: var(--lime); font-size: 13px; }
+.game-rotation ol { margin: 6px 0 0; padding-inline-start: 20px; font-size: 13px; }
+.game-rotation li + li { margin-top: 4px; }

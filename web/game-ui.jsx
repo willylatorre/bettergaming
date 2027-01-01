@@ -2,7 +2,7 @@ import React,{useMemo,useState} from 'react';
 import {defineRegistry,JSONUIProvider,Renderer} from '@json-render/react';
 import {Checkbox,CheckboxIndicator} from '@ui-sdk/react/checkbox';
 import {Accordion,AccordionHeader,AccordionItem,AccordionPanel,AccordionTrigger} from '@ui-sdk/react/accordion';
-import {ArrowRight,Check,ChevronDown,Shield,Users,Swords,Route,ListChecks,BookOpen,UserRound,Milestone,Table2,TrendingUp,ListOrdered,Package,ChartNoAxesColumn} from 'lucide-react';
+import {ArrowRight,Check,ChevronDown,Shield,Users,Swords,Route,ListChecks,BookOpen,UserRound,Milestone,Table2,TrendingUp,ListOrdered,Package,ChartNoAxesColumn,LockKeyhole,Pickaxe,Repeat2,Coins} from 'lucide-react';
 import {gameCatalog,normalizeUi} from '../server/ui.mjs';
 import './game-widgets.css';
 
@@ -93,6 +93,60 @@ function MetricComparison({props}){
   <div className="metric-track" aria-hidden="true"><div style={{width:(item.value/max*100)+'%'}}/></div>{item.note&&<p>{item.note}</p>}
  </li>)}</ul></Widget>;
 }
+const requirementLabels={met:'Met',missing:'Missing',unknown:'Unconfirmed'};
+function UnlockRequirements({props}){
+ return <Widget title={props.title} icon={LockKeyhole}>
+  <ul className="game-detail-list">{props.requirements.map((requirement,i)=><li key={i}>
+   <div className="game-detail-heading"><strong>{requirement.name}</strong><span className={'game-detail-tag '+requirement.status}>{requirementLabels[requirement.status]}</span></div>
+   {requirement.detail&&<p>{requirement.detail}</p>}
+  </li>)}</ul>
+  {props.nextAction&&<p className="game-detail-foot"><strong>Next step</strong> {props.nextAction}</p>}
+ </Widget>;
+}
+const farmAvailability={repeatable:'Repeatable',once:'One-time reward',limited:'Limited',unknown:'Availability unconfirmed'};
+function FarmingRoutes({props}){
+ return <Widget title={props.title} icon={Pickaxe}>
+  <p className="game-detail-context">Target · {props.target}</p>
+  <ul className="game-detail-list">{props.routes.map((route,i)=><li key={i}>
+   <div className="game-detail-heading"><strong>{route.location}</strong><span className="game-detail-tag">{farmAvailability[route.availability]}</span></div>
+   <p>{route.method}</p>
+   {(route.yield||route.requirement)&&<dl className="game-detail-facts">
+    {route.yield&&<div><dt>Yield</dt><dd>{route.yield}</dd></div>}
+    {route.requirement&&<div><dt>Requires</dt><dd>{route.requirement}</dd></div>}
+   </dl>}
+  </li>)}</ul>
+ </Widget>;
+}
+function CombatRotation({props}){
+ return <Widget title={props.title} icon={Repeat2}>
+  <div className="game-rotation">
+   {props.opening&&<div><h4>Opener</h4><ol>{props.opening.map((action,i)=><li key={i}>{action}</li>)}</ol></div>}
+   <div><h4>Repeat</h4><ol>{props.loop.map((action,i)=><li key={i}>{action}</li>)}</ol></div>
+  </div>
+  {props.resetWhen&&<p className="game-detail-foot"><strong>Reset when</strong> {props.resetWhen}</p>}
+ </Widget>;
+}
+function BuildBreakpoints({props}){
+ return <Widget title={props.title} icon={Milestone}>
+  <p className="game-detail-context">{props.subject}</p>
+  <dl className="game-breakpoints">{props.breakpoints.map((point,i)=><div key={i}>
+   <dt>{point.threshold}</dt><dd><strong>{point.unlock}</strong>{point.impact&&<p>{point.impact}</p>}</dd>
+  </div>)}</dl>
+ </Widget>;
+}
+const allocationLabels={spend:'Spend',save:'Save',defer:'Defer'};
+function ResourcePlan({props}){
+ return <Widget title={props.title} icon={Coins}>
+  <p className="game-detail-context">{props.resource}{props.onHand&&' · On hand: '+props.onHand}</p>
+  <ul className="game-detail-list">{props.allocations.map((allocation,i)=><li key={i}>
+   <div className="game-detail-heading">
+    <strong>{allocation.target}</strong>
+    <span className={'game-detail-tag '+allocation.action}>{allocationLabels[allocation.action]}{allocation.amount&&' · '+allocation.amount}</span>
+   </div>
+   <p>{allocation.reason}</p>
+  </li>)}</ul>
+ </Widget>;
+}
 function QuestChecklist({props}){
  const [checked,setChecked]=useState(()=>new Set());
  const completed=props.items.filter((_,i)=>checked.has(i)).length;
@@ -104,7 +158,8 @@ function QuestChecklist({props}){
 }
 const {registry}=defineRegistry(gameCatalog,{components:{
  Stack:({children})=><div className="game-widget-stack">{children}</div>,
- FactCard,Table,PartyBuild,CharacterProfile,EquipmentComparison,ProgressionPath,RouteStepper,ProgressionTimeline,BossStrategy,QuestChecklist,UpgradePlan,RankedChoices,Loadout,MetricComparison
+ FactCard,Table,PartyBuild,CharacterProfile,EquipmentComparison,ProgressionPath,RouteStepper,ProgressionTimeline,BossStrategy,QuestChecklist,UpgradePlan,RankedChoices,Loadout,MetricComparison,
+ UnlockRequirements,FarmingRoutes,CombatRotation,BuildBreakpoints,ResourcePlan
 }});
 export function Generative({ui}){
  const spec=useMemo(()=>normalizeUi(ui),[ui]);
