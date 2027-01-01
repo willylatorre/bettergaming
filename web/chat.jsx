@@ -44,7 +44,9 @@ const MessageRow=memo(function MessageRow({message,title,gameId,text,role,ui,sou
 // Only the composer subscribes to the draft. Typing cannot render the transcript.
 const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,recovery,onRetry,onDiscard}){
  const [prompt,setPrompt]=useState(''),[images,setImages]=useState([]),[processing,setProcessing]=useState(false),[notice,setNotice]=useState(''),[listening,setListening]=useState(false);
- const input=useRef(null),picker=useRef(null),recognition=useRef(null),imageWork=useRef(null);
+ const input=useRef(null),picker=useRef(null),recognition=useRef(null),imageWork=useRef(null),blurTimer=useRef(null);
+ const [focused,setFocused]=useState(false);
+ const compact=!focused&&!prompt&&!images.length&&!processing&&!listening;
  const [voicePhase,setVoicePhase]=useState('idle'),[cloudVoice,setCloudVoice]=useState(()=>!speechRecognition());
  const voiceSupported=!!speechRecognition()||canRecordVoice();
  const voiceAction=voicePhase==='starting'||voicePhase==='stopping'||voicePhase==='transcribing'?'Cancel dictation':listening?'Stop dictation':cloudVoice?'Record with OpenRouter':'Start dictation';
@@ -54,7 +56,8 @@ const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,re
   const field=input.current;if(!field)return;
   field.style.height='auto';field.style.height=field.scrollHeight+'px';
  },[]);
- useLayoutEffect(resize,[prompt,resize]);
+ useLayoutEffect(resize,[prompt,compact,focused,resize]);
+ useEffect(()=>()=>clearTimeout(blurTimer.current),[]);
  useLayoutEffect(()=>{
   if(CSS.supports('field-sizing','content'))return;
   const field=input.current;let width=field.clientWidth;
@@ -97,11 +100,12 @@ const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,re
   {error&&<div className="error" role="alert">{error.message}</div>}
   {notice&&<div className="error" role="alert">{notice}</div>}
   {recovery&&<div className="composer-recovery" role="status"><div><strong>Message not confirmed</strong><span>{recovery.text}{recovery.images.length?' · '+recovery.images.length+' attached':''}</span></div><button className="secondary" type="button" disabled={busy} onClick={onRetry}>Retry</button><button className="secondary" type="button" disabled={busy} onClick={onDiscard}>Discard</button></div>}
-  <form className="composer" onSubmit={submit} onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void attach(e.dataTransfer.files);}}}>
+  <form className={'composer'+(compact?' composer-compact':focused?' composer-focused':'')} onSubmit={submit} onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void attach(e.dataTransfer.files);}}}>
    {images.length>0&&<div className="composer-images">{images.map((url,i)=><div className="composer-image" key={i}><img src={url} alt={'Screenshot '+(i+1)}/><button type="button" aria-label={'Remove screenshot '+(i+1)} onClick={()=>setImages(old=>old.filter((_,j)=>j!==i))}><X size={13}/></button></div>)}</div>}
-   <textarea ref={input} rows={3} value={prompt} aria-label={'Ask about '+title}
+   <textarea ref={input} rows={1} value={prompt}
+    onFocus={()=>{clearTimeout(blurTimer.current);setFocused(true);}} onBlur={()=>{clearTimeout(blurTimer.current);blurTimer.current=setTimeout(()=>setFocused(false),180);}} aria-label={'Ask about '+title}
     aria-invalid={remaining<0} onChange={event=>setPrompt(event.target.value)}
-    placeholder={listening?'Dictating…':busy?'Draft a follow-up…':'Ask a question…'} onKeyDown={handleKey} onPaste={e=>{const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();void attach(files);}}}/>
+    placeholder={listening?'Dictating…':busy?'Follow up…':'Ask a question…'} onKeyDown={handleKey} onPaste={e=>{const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();void attach(files);}}}/>
    <div className="composer-row">
     <input type="file" ref={picker} accept={IMAGE_TYPES.join(',')} multiple hidden onChange={e=>{void attach(e.target.files);e.target.value='';}}/>
     <button type="button" className="composer-icon" aria-label="Attach pictures" title="Attach pictures" disabled={processing||images.length>=MAX_CHAT_IMAGES} onClick={()=>picker.current?.click()}>{processing?<LoaderCircle size={19} className="spin"/>:<ImagePlus size={20}/>}</button>

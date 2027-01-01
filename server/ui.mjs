@@ -7,6 +7,8 @@ const short=z.string().min(1).max(150);
 const detail=z.string().min(1).max(600);
 const entries=(item,max)=>z.array(item).min(1).max(max);
 const stat=z.strictObject({label:short,value:z.string().min(1).max(1000)});
+const priority=z.enum(['now','next','later','keep']);
+const upgrade=z.strictObject({name:short,current:z.string().min(1).max(40),target:z.string().min(1).max(40),benefit:detail,priority,cost:short.optional()});
 const props={
  Stack:z.strictObject({}),
  FactCard:z.strictObject({title,items:entries(stat,12)}),
@@ -18,6 +20,10 @@ const props={
  RouteStepper:z.strictObject({title,steps:entries(z.strictObject({title:short,detail:detail.optional(),location:short.optional()}),12)}),
  ProgressionTimeline:z.strictObject({title,milestones:entries(z.strictObject({label:short,title:short,detail:detail.optional()}),12)}),
  BossStrategy:z.strictObject({title,phases:entries(z.strictObject({name:short,details:entries(detail,6)}),8)}),
+ UpgradePlan:z.strictObject({title,groups:entries(z.strictObject({name:short,role:short.optional(),upgrades:entries(upgrade,8)}),8)}),
+ RankedChoices:z.strictObject({title,items:entries(z.strictObject({name:short,reason:detail,tradeoff:detail.optional(),verdict:short.optional()}),10)}),
+ Loadout:z.strictObject({title,name:short,role:short.optional(),slots:entries(z.strictObject({slot:short,item:short,note:detail.optional(),alternative:short.optional()}),12)}),
+ MetricComparison:z.strictObject({title,metric:short,unit:z.string().max(30),items:z.array(z.strictObject({name:short,value:z.number().min(0).max(1e12),note:short.optional()})).min(2).max(10)}),
  QuestChecklist:z.strictObject({title,items:entries(z.string().min(1).max(200),12)})
 };
 const descriptions={
@@ -27,10 +33,14 @@ const descriptions={
  PartyBuild:'Recommended party members with roles, equipment or visions, and the reasoning for each.',
  CharacterProfile:'Single character overview with role, element or affinity, key abilities, equipment or visions, and usage or unlock notes.',
  EquipmentComparison:'Compare equipment or build choices side by side using known stats and qualitative tradeoffs.',
- ProgressionPath:'Ordered leveling, unlock, or vision progression steps for each character.',
+ ProgressionPath:'Short consecutive levels, unlock names or locations. Each step should be a brief label, not a recommendation or sentence; use UpgradePlan for investment decisions.',
  RouteStepper:'Ordered actionable instructions: what to do next, routes, acquisition sequences, combat turns and unlock prerequisites. One action per step.',
  ProgressionTimeline:'Ordered chapter, arc, act or milestone timeline with key events, unlocks and goals at each stage.',
  BossStrategy:'Preparation and fight phases, with expandable strategy details. No spoilers unless requested.',
+ UpgradePlan:'Prioritized upgrades or mastery, skill, gear and resource investment plans grouped by character or category. Separate current and target rank/level, payoff, optional known cost and timing (now, next, later, keep). Keep means retain the current value (current equals target).',
+ RankedChoices:'Ordered recommendations, best picks, tier or farming priorities with a concise reason, optional drawback and optional evidence-supported verdict for each option.',
+ Loadout:'One character or build with distinct equipment, skill, vision or perk slots, item per slot, optional substitution and why it fits.',
+ MetricComparison:'Horizontal zero-based bars for two to ten known nonnegative values of one metric with a common unit. Use for real numeric comparisons such as costs, damage, HP or quantities, never subjective ratings or guessed percentages.',
  QuestChecklist:'A locally interactive checklist of tasks, unlocks, or quest steps; do not mark tasks completed.'
 };
 export const gameCatalog=defineCatalog(schema,{
@@ -65,7 +75,11 @@ export function normalizeUi(value){
   const spec=parsed.data,root=spec.elements.root;
   if(root?.type!=='Stack'||Object.keys(spec.elements).length!==root.children.length+1||new Set(root.children).size!==root.children.length)return null;
   if(root.children.some(id=>!Object.hasOwn(spec.elements,id)||!leafType.includes(spec.elements[id].type)))return null;
-  if(root.children.some(id=>{const e=spec.elements[id];return e.type==='Table'&&e.props.rows.some(row=>row.length!==e.props.columns.length)}))return null;
+  if(root.children.some(id=>{
+   const e=spec.elements[id];
+   return (e.type==='Table'&&e.props.rows.some(row=>row.length!==e.props.columns.length))
+    ||(e.type==='UpgradePlan'&&e.props.groups.some(group=>group.upgrades.some(upgrade=>upgrade.priority==='keep'&&upgrade.current!==upgrade.target)));
+  }))return null;
   return gameCatalog.validate(spec).success?spec:null;
  }catch{return null;}
 }
@@ -81,11 +95,16 @@ const examples={
  RouteStepper:{title:'How to unlock the item',steps:[{title:'Reach the gate',location:'Example area',detail:'Complete the prerequisite'},{title:'Claim the item'}]},
  ProgressionTimeline:{title:'Chapter timeline',milestones:[{label:'Chapter 1',title:'Arrival',detail:'Key event or goal'},{label:'Chapter 2',title:'Unlock',detail:'What changes'}]},
  BossStrategy:{title:'Boss strategy',phases:[{name:'Preparation',details:['What to bring before the fight']}]},
+ UpgradePlan:{title:'Next upgrades',groups:[{name:'Hero',role:'Support',upgrades:[{name:'Example skill',current:'4',target:'7',benefit:'Unlock the next passive',priority:'now',cost:'200 points'},{name:'Example gear',current:'5',target:'5',benefit:'Already has the needed effect',priority:'keep'}]}]},
+ RankedChoices:{title:'Best options',items:[{name:'Option A',reason:'Fits the current goal',tradeoff:'Requires a rare material',verdict:'Best fit'},{name:'Option B',reason:'Available sooner'}]},
+ Loadout:{title:'Recommended loadout',name:'Hero',role:'Support',slots:[{slot:'Weapon',item:'Example staff',note:'Supports healing',alternative:'Example wand'}]},
+ MetricComparison:{title:'Upgrade costs',metric:'Cost',unit:'points',items:[{name:'Option A',value:200},{name:'Option B',value:500}]},
  QuestChecklist:{title:'Next steps',items:['Find the item']}
 };
 export const uiPrompt=[
  'Default to a very short answer: one direct sentence or the appropriate widget, typically under 80 words of prose. No greeting, introduction, recap, offer to help, follow-up question or conversational filler. Only ask a brief clarification if essential facts are missing and no safe useful answer is possible. Expand only when the user requests detail or the task genuinely needs it. Prefer a structured UI for lists, comparisons, builds, and actionable sequences; do not repeat its content in prose. For a widget-only response use no prose unless a short conclusion, uncertainty or citation is needed. Cite actual evidence in concise Markdown outside the UI.',
- 'Choose the most useful component: item locations, roster assignments, stats and comparisons -> Table; actual simultaneous party lineup -> PartyBuild; one character -> CharacterProfile; equipment tradeoffs -> EquipmentComparison; sequential training per character -> ProgressionPath; instructions, turn-by-turn combat, routes, how to obtain or unlock something -> RouteStepper; chapter or milestone overview -> ProgressionTimeline; boss preparation and phases -> BossStrategy; independent tasks, missables, quests or collectible goals -> QuestChecklist. For multi-step questions always consider a stepper or checklist rather than a wall of prose. Prefer one component, at most two if distinct. Keep widget titles short and skip introductory text. Each card note should normally be one short sentence; avoid duplicating the title or equipment.',
+ 'Design the answer like a compact gameplay dashboard, not a prose answer inside a box. Use meaningful visual structure: explicit rank changes and payoff, clear priorities, slot assignments, comparable values or actionable steps. Prefer specialized components over generic tables and long lists. For investments, mastery ranks or skill upgrades grouped by character, use UpgradePlan (not ProgressionPath); reserve ProgressionPath for short ordered labels. Use RankedChoices for recommended options with a rationale and tradeoffs; Loadout for one character with named slots; MetricComparison for verified values of the same metric and unit. Use PartyBuild for a simultaneous lineup, CharacterProfile for an overview, EquipmentComparison for multiple equipment attributes, Table for genuinely tabular data, RouteStepper for ordered actions, ProgressionTimeline for chapter milestones, BossStrategy for phases and QuestChecklist for independent tasks. Use FactCard only for quick reference facts.',
+ 'Choose one useful widget for simple questions. For complex planning or comparisons, combine two or three complementary widgets when each answers a different question (e.g. UpgradePlan plus MetricComparison for confirmed resource costs; PartyBuild plus RankedChoices for investment decisions; Loadout plus RouteStepper for acquiring missing items). Never present the same data twice. Start with the player’s decision, then show supporting details. Put the most urgent actions first within each group. Use compact titles, short labels and one concise sentence per explanation; no long colored chips, walls of text, decorative badges, artificial difficulty scores, or redundant headers. Only show charts when the source establishes real comparable numbers, and always include the unit. For plain one-fact answers, ordinary text is fine.',
  'For builds, distinguish what is unlocked or obtainable from what the player explicitly owns or has equipped. Do not infer inventory from chapter alone. Respect limited copies, slot limits, character availability, prerequisites and mutually exclusive choices. PartyBuild equipment is the simultaneous recommended loadout; place alternatives in the optional alternatives list, never as simultaneous equipment. If the roster or exact values are not verified, say unknown or label assumptions. Never fabricate stats, mastery ranks, unlocks or tier ratings. Cross-check conflicts against evidence; cite actual sources, not illustrative catalog examples.',
  'Return a complete JSON object, not JSON patches. Required root key "root" with a Stack and 1–5 child IDs "block-1" through "block-5". Every leaf has type, props and children: []. No actions, events, expressions, state, HTML, links or extra properties. Use literal strings. The fence label must be exactly bettergaming-ui.',
  'Example format (illustrative, not game evidence):\n```bettergaming-ui\n'+JSON.stringify(example)+'\n```',
@@ -104,5 +123,6 @@ export function splitAnswer(text){
 
 // Keep widget-only answers meaningful to the next model turn and background jobs.
 export function answerContext(content,ui){
- return content?.trim()?content:ui?JSON.stringify(ui).slice(0,4000):'';
+ const prose=content?.trim()||'';
+ return ui?[prose,'Gameplay UI: '+JSON.stringify(ui).slice(0,4000)].filter(Boolean).join('\n'):prose;
 }
