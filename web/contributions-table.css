@@ -33,3 +33,14 @@
 @media(max-width:700px){.contributions-main{width:calc(100% - 24px)}.contribution-toolbar label{min-width:calc(50% - 8px)}.contribution-toolbar label:first-child{min-width:100%}.contribution-table-scroll{max-width:100%}.contribution-table td,.contribution-table th{padding:12px}.contribution-table .vote-button{min-height:42px}}
 
 .github-mirror{margin-top:.4rem;min-width:0}.github-mirror small,.github-mirror a{display:inline-flex;align-items:center;gap:.25rem;flex-wrap:wrap}.github-mirror p{margin:.35rem 0}.github-mirror button{margin-top:.25rem}
+
+.guided-contribution .section-heading,
+.guided-contribution p { margin: 0; }
+.contribution-target { color: var(--bg-soft); font-size: 13px; overflow-wrap: anywhere; }
+.contribution-steps { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0 0 12px; margin: 0; list-style: none; border-bottom: 1px solid var(--bg-line); color: var(--bg-soft); font-size: 13px; }
+.contribution-steps [aria-current="step"] { color: var(--bg-accent); font-weight: 650; }
+.contribution-preview-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.contribution-receipt { display: flex; align-items: center; gap: 8px; }
+.contribution-receipt svg { flex: none; }
+.guided-contribution .actions { flex-wrap: wrap; }
+.guided-contribution .text-diff { margin: 0; max-height: 300px; }
