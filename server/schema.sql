@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS players (
  chat_model text, processing_model text
 );
 ALTER TABLE players DROP COLUMN IF EXISTS encrypted_key;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS last_game_id text;
 CREATE TABLE IF NOT EXISTS games (
  id text PRIMARY KEY, title text NOT NULL, genre text NOT NULL DEFAULT '', description text NOT NULL DEFAULT ''
 );
