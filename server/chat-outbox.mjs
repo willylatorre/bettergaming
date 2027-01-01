@@ -34,7 +34,8 @@ export async function scheduleChatFollowups(event,{enqueue,submitSource}){
  let ingestionAttempted=false;
  for(const source of sources){
   if(source.origin==='saved')continue;
-  const saved=await submitSource(source);
+  let saved;
+  try{saved=await submitSource(source);}catch(error){if(error.status!==429)throw error;skipped.push('source');continue;}
   if(saved.status==='review'||saved.status==='saved')source.origin=saved.status==='review'?'pending':'saved';
   const excerpt=liveEvidence.find(e=>e.url===source.url);
   if(saved.created&&!ingestionAttempted&&source.kind==='web'&&excerpt){

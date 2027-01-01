@@ -9,6 +9,8 @@ import {z} from 'zod';
 import {db,query,enqueue} from './store.mjs';
 import {normalizeSource} from './live.mjs';
 import {retryIngestionJob} from './job-limits.mjs';
+import {checkModerationAdmission} from './moderation-limits.mjs';
+export {proposalLimits} from './moderation-limits.mjs';
 import {invalidateGameKnowledge} from './knowledge-cache.mjs';
 import {measureQuery} from './performance.mjs';
 
@@ -56,6 +58,7 @@ export async function promoteLocalGame(player,id,input,runTransaction=transactio
  });
 }
 async function insertReview(sql,player,game,kind,payload,result){
+ await checkModerationAdmission(sql,player);
  const id=randomUUID();await sql("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,$4,'review',$5,$6)",[id,player,game,kind,JSON.stringify(payload),JSON.stringify(result)]);return id;
 }
 export async function submitLink(player,game,input,kind='source',{automatic=false,sql:existingSql}={}){
@@ -130,8 +133,9 @@ export async function submitDirectEdit(player,gameId,input){
   const result={path:input.path,markdown:input.markdown,summary,before:current.markdown,baseRevision:current.revision,gitBase:gitBacked(game),provenance:{url:input.source||'',method:'direct-edit'}};
   const payload={path:input.path,source:input.source||'',licenseGranted:review&&input.licenseGranted===true,directEdit:true};
   if(review){
-   await sql("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','review',$4,$5)",[id,player,gameId,JSON.stringify(payload),JSON.stringify(result)]);
-   return {id,status:'review'};
+   const duplicate=(await sql("SELECT id FROM jobs WHERE player_id=$1 AND game_id=$2 AND kind='ingestion' AND status='review' AND payload->>'directEdit'='true' AND result->>'path'=$3 AND result->>'baseRevision'=$4 AND result->>'markdown'=$5",[player,gameId,input.path,String(input.baseRevision),input.markdown])).rows[0];
+   if(duplicate)return {id:duplicate.id,status:'review'};
+   return {id:await insertReview(sql,player,gameId,'ingestion',payload,result),status:'review'};
   }
   const job={id,player_id:player,game_id:gameId};
   await sql("INSERT INTO jobs(id,player_id,game_id,kind,status,payload,result) VALUES($1,$2,$3,'ingestion','running',$4,$5)",[id,player,gameId,JSON.stringify(payload),JSON.stringify(result)]);
@@ -187,10 +191,6 @@ export async function reviewContribution(id,reviewer,action,{licenseVerified=fal
  });
 }
 
-const positiveInt=(name,fallback,max)=>{const n=Number(process.env[name]);return Number.isInteger(n)&&n>0&&n<=max?n:fallback;};
-export function proposalLimits(){
- return {pending:positiveInt('PROPOSAL_MAX_PENDING',10,100),daily:positiveInt('PROPOSAL_DAILY_LIMIT',30,1000)};
-}
 export async function submitProposal(player,gameId,input){
  const kind=input.kind;
  const result=await transaction(async sql=>{
@@ -215,9 +215,6 @@ export async function submitProposal(player,gameId,input){
    if(current.markdown===input.markdown)throw failure('No changes to propose.',400);
    if(input.licenseGranted!==true)throw failure('Confirm the CC BY-SA grant for your original community contribution.',400);
   }else if(kind==='note'&&input.licenseGranted!==true)throw failure('Confirm the CC BY-SA grant for your original community contribution.',400);
-  const limits=proposalLimits(),counts=(await sql("SELECT count(*) FILTER(WHERE status='pending')::int AS pending,count(*) FILTER(WHERE created_at>now()-interval '24 hours')::int AS daily FROM knowledge_proposals WHERE author_player_id=$1",[player])).rows[0];
-  if(counts.pending>=limits.pending)throw failure('You have too many pending submissions. Wait for review before submitting more.',429);
-  if(counts.daily>=limits.daily)throw failure('Daily submission limit reached. Try again tomorrow.',429);
   const dupParams=[player,gameId,input.path,kind,current.revision];
   let dupCondition="author_player_id=$1 AND game_id=$2 AND path=$3 AND kind=$4 AND base_revision=$5 AND status='pending'";
   if(kind==='edit'){dupParams.push(input.markdown);dupCondition+=' AND body_markdown=$6';}
@@ -225,6 +222,7 @@ export async function submitProposal(player,gameId,input){
   else{dupParams.push(input.reason,input.note);dupCondition+=' AND report_reason=$6 AND note_text=$7';}
   const existing=input.revisionOf?null:(await sql('SELECT id FROM knowledge_proposals WHERE '+dupCondition+' ORDER BY created_at DESC LIMIT 1',dupParams)).rows[0];
   if(existing&&!input.revisionOf)return {id:existing.id,status:'pending',duplicate:true};
+  await checkModerationAdmission(sql,player);
   const summary=kind==='edit'?(String(input.summary||'').trim().slice(0,1000)||'Edit '+input.path):kind==='note'?('Note on '+input.path):('Report: '+String(input.reason||'other').replaceAll('_',' '));
   const id=randomUUID();
   await sql("INSERT INTO knowledge_proposals(id,game_id,path,kind,base_revision,summary,body_markdown,note_text,quoted_text,report_reason,source_url,author_player_id,license_granted,revision_of) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
@@ -240,7 +238,9 @@ export async function submitProposal(player,gameId,input){
  }
  return result.duplicate?{id:result.id,status:result.status,duplicate:true}:{id:result.id,status:result.status};
 }
-export async function listProposals({gameId=null,viewerId=null,includeAll=false,summaryOnly=false,id=null,page=null,sql=query}={}){
+export async function listProposals({gameId=null,viewerId=null,includeAll=false,summaryOnly=true,id=null,page=null,sql=query}={}){
+ // Only a single identified proposal can include document bodies.
+ summaryOnly=summaryOnly||!id;
  const values=[viewerId||null];
  let where="g.scope='community' AND g.publication='published'";
  if(!includeAll){where+=" AND kp.status IN ('pending','changes_requested')";if(!id)where+=' AND revised.id IS NULL';}
@@ -270,12 +270,12 @@ export async function listProposals({gameId=null,viewerId=null,includeAll=false,
  }:undefined;
  const filters={state:summaryStateSql({publication:git,revised:true,revision:!git}),...(checkGitRevision?{states:page.status==='stale'?['pending','stale']:['pending','review'],accept}:{})};
  const batch=page&&summaryOnly?await fetchSummaryPage(sql,projection,values,page,order,['summary','game_title','path','author'],filters):null;
- const rows=batch?.items??(await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT 200',values)).rows;
+ const rows=batch?.items??(await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT '+(id?1:50),values)).rows;
  if(git)for(const p of rows){const doc=gitDocument(p.game_id,p.path);p.current_revision=doc?.revision??null;if(!summaryOnly)p.current_markdown=doc?.markdown??null;if(!includeAll){delete p.publication_error;}}
  return batch??rows;
 }
 export async function readProposal(id,viewer=null,sql=query){
- const rows=await listProposals({id,viewerId:viewer?.id,includeAll:viewer?.admin===true,sql});
+ const rows=await listProposals({id,summaryOnly:false,viewerId:viewer?.id,includeAll:viewer?.admin===true,sql});
  if(!rows.length)throw failure('Contribution not found',404);
  return rows[0];
 }

@@ -19,6 +19,7 @@ import { db,query,init,enqueue,ensurePlayerGame,syncKnowledge } from './store.mj
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
 import { config,chat,listModels,transcribeVoice } from './model.mjs';
 import {MAX_VOICE_BYTES,voiceAudioType} from '../shared/chat-voice.mjs';
+import {normalizeVoiceAudio} from './voice-audio.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
 import {createLifecycle} from './lifecycle.mjs';
@@ -64,6 +65,7 @@ const proposalInput=z.discriminatedUnion('kind',[
  z.object({kind:z.literal('note'),path:documentPathSchema,revisionOf:z.uuid().optional(),note:z.string().trim().min(1).max(4000),quotedText:z.string().trim().max(1000).optional().default(''),source:z.string().trim().max(2000).optional().default(''),licenseGranted:z.boolean()}),
  z.object({kind:z.literal('report'),path:documentPathSchema,revisionOf:z.uuid().optional(),reason:z.enum(['inaccurate','outdated','unverified','broken_source','other']),note:z.string().trim().min(1).max(4000),quotedText:z.string().trim().max(1000).optional().default(''),source:z.string().trim().max(2000).optional().default('')}),
 ]);
+const requiredSummaryPage=params=>{params.set('summary','1');if(!params.has('offset'))params.set('offset','0');return summaryPage(params);};
 const activeChats=new Set();
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.woff2':'font/woff2'};
 async function staticFile(req,res,path){const root=resolve('dist');const abs=resolve(root,'.'+path);if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});let file=abs;try{if(!(await stat(file)).isFile())file=resolve(root,'index.html');}catch{file=resolve(root,'index.html');}try{const data=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':file.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache'});res.end(data);}catch{json(res,503,{error:'Run npm run build first.'});}}
@@ -126,7 +128,7 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
  }
  if(path==='/api/community/submissions'&&method==='GET'){
   const params=new URL(req.url,'http://localhost').searchParams,rawGame=params.get('game'),viewer=await getPlayer(req).catch(()=>null);
-  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null,includeAll:viewer?.admin===true&&params.get('all')==='1',summaryOnly:params.get('summary')==='1',page:summaryPage(params)}));
+  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null,includeAll:viewer?.admin===true&&params.get('all')==='1',summaryOnly:true,page:requiredSummaryPage(params)}));
  }
  const publicProposal=path.match(/^\/api\/community\/submissions\/([a-f0-9-]{36})$/);
  if(publicProposal&&method==='GET')return json(res,200,await readProposal(publicProposal[1],await getPlayer(req).catch(()=>null)));
@@ -153,14 +155,17 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
   const reservation=await reserveVoiceTranscription(p.id);
   const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
   res.once('close',onClose);
+  const uploadTimer=setTimeout(()=>req.destroy(),20000);
   try{
    const chunks=[];let total=0;
    for await(const chunk of req){total+=chunk.length;if(total>MAX_VOICE_BYTES)return json(res,413,{error:'Recording is too large.'});chunks.push(chunk);}
+   clearTimeout(uploadTimer);
    if(!total)return json(res,400,{error:'No audio was recorded.'});
    if(abort.signal.aborted)return;
-   const text=await transcribeVoice(Buffer.concat(chunks),type,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(40000)])});
+   const audio=await normalizeVoiceAudio(Buffer.concat(chunks),type,{signal:abort.signal});
+   const text=await transcribeVoice(audio,'audio/wav',{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(40000)])});
    if(!abort.signal.aborted)return json(res,200,{text});
-  }finally{res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Voice transcription reservation cleanup failed'));}
+  }finally{clearTimeout(uploadTimer);res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Voice transcription reservation cleanup failed'));}
  }
  if(path==='/api/me'&&method==='GET')return json(res,200,me());
  if(path==='/api/workspace'&&method==='GET'){
@@ -441,7 +446,7 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
    return json(res,200,(await query("SELECT * FROM ("+projection+") ranked ORDER BY "+order+" LIMIT 200")).rows);
   }
   if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'url' AS url,j.result,j.error,j.created_at,j.reviewed_at,cp.status AS publication_status,cp.pr_number,cp.error AS publication_error,(j.payload->>'licenseGranted'='true') AS license_granted,g.title,g.publication,CASE WHEN j.kind='game' THEN g.logo ELSE '' END AS logo,p.email AS contributor FROM jobs j JOIN games g ON g.id=j.game_id JOIN players p ON p.id=j.player_id LEFT JOIN community_publications cp ON cp.id=j.id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
-  if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true}));
+  if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true,page:requiredSummaryPage(new URL(req.url,'http://localhost').searchParams)}));
   const publication=path.match(/^\/api\/admin\/publications\/([a-f0-9-]{36})$/);
   if(publication&&method==='GET')return json(res,200,await publicationStatus(publication[1]));
   if(publication&&method==='POST'){if(!await retryPublication(publication[1]))return json(res,409,{error:'No failed publication to retry.'});return json(res,200,{ok:true});}
