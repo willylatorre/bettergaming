@@ -16,11 +16,12 @@ import {prepareChatImage} from './chat-images.mjs';
 import {createDictation,speechRecognition,canRecordVoice} from './chat-dictation.mjs';
 import {beginPerf,captureTrace,perfPaint,finishPerf} from './performance.mjs';
 import './chat-controls.css';
+import {EntityCards} from './entity-cards.jsx';
 
 const GameUI=React.lazy(()=>import('./game-ui.jsx').then(module=>({default:module.Generative})));
 const Generative=memo(function Generative({ui}){return ui?<React.Suspense fallback={null}><GameUI ui={ui}/></React.Suspense>:null;});
 const Markdown=lazyView(()=>import('./markdown.jsx'),'Markdown');
-const MessageMarkdown=memo(function MessageMarkdown({children}){return <ViewBoundary fallback={<p style={{whiteSpace:'pre-wrap'}}>{children}</p>}><React.Suspense fallback={<p style={{whiteSpace:'pre-wrap'}}>{children}</p>}><Markdown>{children}</Markdown></React.Suspense></ViewBoundary>});
+const MessageMarkdown=memo(function MessageMarkdown({children,allowEntities}){return <ViewBoundary fallback={<p style={{whiteSpace:'pre-wrap'}}>{children}</p>}><React.Suspense fallback={<p style={{whiteSpace:'pre-wrap'}}>{children}</p>}><Markdown allowEntities={allowEntities}>{children}</Markdown></React.Suspense></ViewBoundary>});
 const EMPTY_SET=new Set();
 
 // The SDK replaces only the active message while streaming. Completed rows
@@ -34,15 +35,21 @@ function ActivityDetails({message,title,busy,steps}){
 }
 const MessageRow=memo(function MessageRow({message,title,gameId,text,role,ui,sources,saved,pendingSources,canSave,scope,onSave,busy,active,onSend,notify}){
  const user=role==='user',hasText=!!text.trim(),files=user?message.parts.filter(p=>p.type==='file'&&imageDataType(p.url)):[];
+ const cards=!user?ui?.entities:null;
+ const copyText=!user?text.replace(/\[([^\]\n]+)\]\(#entity-[1-6]\)/g,'$1'):text;
+ const body=<>
+  {hasText&&<div className="message-prose"><MessageMarkdown allowEntities={!user}>{text}</MessageMarkdown></div>}
+  <Generative ui={ui}/>
+ </>;
  const steps=user?[]:activitySteps(message),hasActivity=!user&&(active||steps.length>0),canCopy=!user&&!active&&hasText;
  return <div className={'message '+role} role="group" aria-label={user?'Your message':'BetterGaming response'}>
   {user&&hasText&&<MessageActions text={text} busy={busy} notify={notify} onSend={question=>onSend(question,files.map(file=>file.url))}/>}
   {!user&&<div className="assistant-avatar" aria-hidden="true"><Mark/></div>}
   <div className="message-body">
-   {hasActivity?<div className="assistant-message-meta"><ActivityDetails message={message} title={title} busy={active} steps={steps}/>{canCopy&&<CopyMessage text={text} notify={notify}/>}</div>:canCopy&&<CopyMessage text={text} notify={notify} className="message-copy-float"/>}
+   {hasActivity?<div className="assistant-message-meta"><ActivityDetails message={message} title={title} busy={active} steps={steps}/>{canCopy&&<CopyMessage text={copyText} notify={notify}/>}</div>:canCopy&&<CopyMessage text={copyText} notify={notify} className="message-copy-float"/>}
    {files.length>0&&<div className="chat-message-images">{files.map((file,i)=><img key={i} src={file.url} alt={'Attached screenshot '+(i+1)}/>)}</div>}
-   {hasText&&<div className="message-prose"><MessageMarkdown>{text}</MessageMarkdown></div>}
-   <Generative ui={ui}/>{sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}
+   {cards?.length?<EntityCards cards={cards}>{body}</EntityCards>:body}
+   {sources?.length>0&&<LiveSources sources={sources} saved={saved} pendingSources={pendingSources} canSave={canSave} scope={scope} onSave={onSave}/>}
   </div>
  </div>;
 });
