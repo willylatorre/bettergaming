@@ -1,4 +1,4 @@
-import {fetchSummaryPage} from './summary-page.mjs';
+import {fetchSummaryPage,summaryStateSql} from './summary-page.mjs';
 import {communityGitEnabled,gitBacked,gitDocument,documentFor,gitLinkManifest,gitLinksFor,linksFor} from './community-git.mjs';
 import {gameIdentity,gameSlug,matchingCommunityGame} from './game-identity.mjs';
 import {editLinks} from './community-links.mjs';
@@ -262,7 +262,14 @@ export async function listProposals({gameId=null,viewerId=null,includeAll=false,
   ${revisionJoin}
   WHERE ${where}`;
  const order=summaryOnly?'CASE WHEN upvotes+downvotes=0 THEN -1 ELSE upvotes::float/(upvotes+downvotes) END DESC,upvotes+downvotes DESC,created_at DESC,id':'created_at DESC,id';
- const batch=page&&summaryOnly?await fetchSummaryPage(sql,projection,values,page,order,['summary','game_title','path','author']):null;
+ const checkGitRevision=git&&['pending','stale'].includes(page?.status);
+ const accept=checkGitRevision?p=>{
+  const doc=gitDocument(p.game_id,p.path);
+  const stale=p.status==='stale'||p.status==='pending'&&!p.publication_status&&p.kind==='edit'&&doc?.revision!=null&&Number(doc.revision)!==Number(p.base_revision);
+  return page.status==='stale'?stale:!stale;
+ }:undefined;
+ const filters={state:summaryStateSql({publication:git,revised:true,revision:!git}),...(checkGitRevision?{states:page.status==='stale'?['pending','stale']:['pending','review'],accept}:{})};
+ const batch=page&&summaryOnly?await fetchSummaryPage(sql,projection,values,page,order,['summary','game_title','path','author'],filters):null;
  const rows=batch?.items??(await sql('SELECT * FROM ('+projection+') ranked ORDER BY '+order+' LIMIT 200',values)).rows;
  if(git)for(const p of rows){const doc=gitDocument(p.game_id,p.path);p.current_revision=doc?.revision??null;if(!summaryOnly)p.current_markdown=doc?.markdown??null;if(!includeAll){delete p.publication_error;}}
  return batch??rows;
