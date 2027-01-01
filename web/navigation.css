@@ -58,14 +58,30 @@
 .workspace-chat-slot{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column}
 .workspace-chat-slot[hidden]{display:none!important}
 .workspace-menu-trigger{display:flex;align-items:center;gap:5px;padding:9px;border:1px solid var(--border);border-radius:9px;background:#22262b;min-height:42px;flex:none;color:inherit;font-size:12px}
-.workspace-mobile-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:5px 12px;gap:5px;border-bottom:1px solid var(--border);flex:none;background:#16191d}
-.workspace-mobile-tabs button{display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:7px;padding:9px 5px;min-height:42px;color:#aeb5b7;background:transparent;font-size:13px;font-weight:600}
-.workspace-mobile-tabs button.active{background:#283426;color:var(--lime)}
 .workspace-empty-actions{justify-content:center;flex-wrap:wrap}
 .navigation-drawer .workspace-navigation{padding:1px 0 0;overflow:visible;height:auto;gap:16px}
 .navigation-drawer .workspace-navigation .brand{display:none}
-@media(max-width:900px){.workspace-app .workspace-header{height:64px;padding:0 12px;gap:10px}.workspace-header-context .game-logo{width:34px;height:34px}.workspace-header-scope{padding-left:0}.workspace-header-context small{max-width:100%}.workspace-header-context strong{font-size:14px}.workspace-app .studio{max-width:100%;min-width:0}.workspace-app .studio-heading{gap:4px}}
-@media(max-width:460px){.workspace-menu-label,.workspace-header-scope>span{display:none}.workspace-header-context .game-logo{width:31px;height:31px}.workspace-header-context small{font-size:11px}.workspace-header-scope{gap:0}.workspace-menu-trigger{width:42px;justify-content:center}.workspace-mobile-tabs{padding-inline:8px}}
+/* The drawer owns section navigation on compact screens. The chat header
+   floats over the transcript, with space at its start for the first message. */
+@media(max-width:900px){
+ .workspace-app{--workspace-header-height:54px}
+ .workspace-app .workspace-header{height:var(--workspace-header-height);padding:0 10px;gap:8px;border-bottom:0;position:relative;z-index:4;isolation:isolate}
+ .workspace-app .workspace-header-chat{margin-bottom:calc(-1 * var(--workspace-header-height));background:transparent}
+ .workspace-header-chat::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(to bottom,#101216f5,#101216d9 75%,#101216a6);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+ .workspace-header-chat~.workspace-chat-slot .chat-scroll{scroll-padding-top:var(--workspace-header-height)}
+ .workspace-header-chat~.workspace-chat-slot .chat-scroll>div{padding-top:var(--workspace-header-height)}
+ .workspace-header-chat~.workspace-chat-slot>.content{margin-top:var(--workspace-header-height)}
+ .workspace-header-context{gap:8px}
+ .workspace-header-context .game-logo{width:28px;height:28px;border-radius:7px;flex:none}
+ .workspace-header-context strong{font-size:14px;line-height:1.35}
+ .workspace-header-context small{font-size:11px;line-height:1.25;margin-top:2px!important}
+ .workspace-header :is(.workspace-menu-trigger,.palette-trigger){width:44px;height:44px;min-height:44px;display:grid;place-items:center;flex:none;padding:0;border-radius:14px;border:1px solid #ffffff12;background:#1c2128e8;color:#e8ebee}
+ .workspace-header .palette-trigger>span,.workspace-header .palette-trigger .palette-shortcut{display:none}
+ .workspace-header .palette-trigger>svg{width:20px;height:20px}
+ .workspace-header :is(.workspace-menu-trigger,.palette-trigger):active{background:#303841;border-color:#ffffff25}
+ .workspace-app .studio{max-width:100%;min-width:0}
+ .workspace-app .studio-heading{gap:4px}
+}
 /* Dialogs may render outside the catalog/studio theme container. */
 .navigation-drawer{--bg-ink:#f1f2eb;--bg-soft:#a7aca5;--bg-line:#313730;--bg-accent:#c5fa72}
 
