@@ -12,9 +12,9 @@ function cursor(value,{allowZero=false}={}){
 export async function listWorkspaceGames(player,sql=query){
  return (await sql("SELECT "+gameFields+",COALESCE(pg.progress,'') AS progress,(pg.player_id IS NOT NULL) AS in_library FROM games g LEFT JOIN player_games pg ON g.id=pg.game_id AND pg.player_id=$1 WHERE "+visibleGames+" ORDER BY title",[player])).rows;
 }
-export function workspaceGame(games,requested){
+export function workspaceGame(games,requested,remembered){
  const library=games.filter(g=>g.scope==='local'||g.in_library||g.publication==='pending');
- return library.find(g=>g.id===requested)||library[0]||null;
+ return library.find(g=>g.id===requested)||library.find(g=>g.id===remembered)||library[0]||null;
 }
 // Cursor values remain decimal strings; the bigint DB ids may exceed JS Number precision.
 export async function readMessagePage(player,game,{before=null,after=null}={},sql=query){

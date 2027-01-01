@@ -117,9 +117,16 @@ const server=createServer((req,res)=>traceRequest(req,res,async()=>{
  if(path==='/api/workspace'&&method==='GET'){
   const requested=new URL(req.url,'http://localhost').searchParams.get('game')||'';
   const [games,entitlement]=await Promise.all([listWorkspaceGames(p.id),entitlementStatus(p).catch(()=>null)]);
-  const game=workspaceGame(games,requested);
+  const game=workspaceGame(games,requested,p.last_game_id);
   const state=game?await readWorkspaceState(p.id,game.id,game).catch(()=>null):null;
-  return json(res,200,{me:me(),entitlement,games,state});
+  return json(res,200,{me:me(),entitlement,games,state,selectedGameId:game?.id||null,lastGameId:p.last_game_id||null});
+ }
+ if(path==='/api/workspace/last-game'&&method==='POST'){
+  const {game}=z.object({game:gameIdSchema}).parse(await body(req));
+  const record=await getVisibleGameWithMembership(game,p.id);
+  if(!record||!workspaceGame([record],game))return json(res,404,{error:'Game not in your library'});
+  await query('UPDATE players SET last_game_id=$1 WHERE id=$2 AND last_game_id IS DISTINCT FROM $1',[game,p.id]);
+  return json(res,200,{ok:true});
  }
  if(path==='/api/entitlements'&&method==='GET')return json(res,200,await entitlementStatus(p));
  if(path==='/api/api-keys'&&method==='GET')return json(res,200,await listApiKeys(p.id));

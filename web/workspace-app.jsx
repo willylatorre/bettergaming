@@ -77,13 +77,19 @@ export function App(){
  },[cache]);
  const publishCache=useCallback(()=>setStates(cache.snapshot()),[cache]);
  async function bootstrap(){
-  const owner={};session.current=owner;setAdding(false);setVisitedChats(new Set());cache.reset();messageRequests.current.clear();setStates({});setStateErrors({});setGames([]);setLoaded(false);setMe(undefined);
+  const owner={lastGame:null,desiredGame:null,savingGame:false};session.current=owner;setAdding(false);setVisitedChats(new Set());cache.reset();messageRequests.current.clear();setStates({});setStateErrors({});setGames([]);setLoaded(false);setMe(undefined);
   try{
    if(['sign-in','consent'].includes(routeForPath(location.pathname))){
     const x=await api('/api/me');if(session.current===owner)setMe(x);return x;
    }
-   const value=await api('/api/workspace?game='+encodeURIComponent(workspaceLocation(location.pathname+location.search).game));
+   const initialRoute=location.pathname+location.search,requested=workspaceLocation(initialRoute);
+   const value=await api('/api/workspace?game='+encodeURIComponent(requested.game));
    if(session.current!==owner)return;
+   owner.lastGame=value.lastGameId||null;
+   const restored=value.selectedGameId||value.state?.gameId||selectedGame(value.games,requested.game)?.id;
+   // Resolve the authenticated account's preference before rendering the library.
+   // Explicit accessible game links win; stale or inaccessible IDs fall back safely.
+   if(restored&&restored!==requested.game&&location.pathname+location.search===initialRoute&&['workspace','community-review'].includes(routeForPath(location.pathname)))navigate(workspaceHref(restored,requested.view),{replace:true});
    cache.seed(value.state);publishCache();setMe(value.me);setEntitlement(value.entitlement);setGames(value.games);setLoaded(true);return value.me;
   }catch(e){if(session.current===owner){clearSession();if(e.status!==401)notify(e.message);}}
  }
@@ -153,10 +159,27 @@ export function App(){
  useEffect(()=>{if(!me||!loaded||!active||!state||view!=='chat'||adding||entitlement?.enforced&&!entitlement.active)return;setVisitedChats(old=>old.has(active)?old:new Set([...old,active]));},[me,loaded,active,Boolean(state),view,adding,entitlement]);
  useEffect(()=>{if(me&&routeForPath(location.pathname)==='sign-in')location.replace(postLoginDestination(location.pathname,new URLSearchParams(location.search).has('oauth_error')?'':location.search));},[me?.email]);
  useEffect(()=>{if(loaded&&active&&selection.game!==active&&routeForPath(location.pathname)==='workspace')navigate(workspaceHref(active,view),{replace:true})},[loaded,active,selection.game,view]);
+ // Remember only actual game navigation, never hover prefetches. Coalesce
+ // rapid switches and serialize writes so an earlier request cannot win later.
+ useEffect(()=>{
+  const owner=session.current;
+  if(!owner||!me||!loaded||!active||selection.game!==active||!['chat','knowledge','memory'].includes(view))return;
+  owner.desiredGame=active;if(owner.savingGame||owner.lastGame===active)return;
+  owner.savingGame=true;
+  void(async()=>{
+   try{
+    while(session.current===owner&&owner.desiredGame!==owner.lastGame){
+     const next=owner.desiredGame;
+     try{await api('/api/workspace/last-game',{game:next},{keepalive:true});owner.lastGame=next;}
+     catch{if(owner.desiredGame===next)break;}
+    }
+   }finally{owner.savingGame=false;}
+  })();
+ },[me?.email,loaded,active,selection.game,view]);
  useEffect(()=>{if(me&&active&&loaded&&['chat','memory','knowledge'].includes(view))void refreshState(active)},[active,view,me?.email,loaded,refreshState]);
  useEffect(()=>{if(me&&active&&view==='memory'&&loaded&&state)void refreshMemory(active)},[active,view,me?.email,loaded,Boolean(state),refreshMemory]);
  async function created(id,{keepCurrent=false}={}){const owner=session.current;await refreshGames();if(session.current===owner){setAdding(false);if(!keepCurrent)go('chat',id)}}
- async function signOut(){try{await api('/api/auth/sign-out',{});clearSession()}catch(e){if(isNativeApp())clearSession();notify(e.message)}}
+ async function signOut(){try{await api('/api/auth/sign-out',{});clearSession();navigate('/app',{replace:true})}catch(e){if(isNativeApp()){clearSession();navigate('/app',{replace:true})}notify(e.message)}}
  const add=()=>{viewIntent('add');setSidebar(false);setAdding('add')};
  const promote=()=>{viewIntent('add');setSidebar(false);setAdding('promote')};
  if(me===undefined)return <div className="auth-page" role="status"><LoaderCircle className="spin" aria-label="Loading workspace"/></div>;
