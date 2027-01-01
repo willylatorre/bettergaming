@@ -1,4 +1,4 @@
-import {summaryPage,fetchSummaryPage} from './summary-page.mjs';
+import {summaryPage,fetchSummaryPage,summaryStateSql} from './summary-page.mjs';
 import {nativeRequest} from './native-origin.mjs';
 import {listWorkspaceGames,workspaceGame,readWorkspaceState,readWorkspaceMemory,readMessagePage} from './workspace.mjs';
 import {communityGitEnabled,gitBacked,gitDocuments,documentFor,documentsFor,linksFor,gitCommit} from './community-git.mjs';
@@ -118,6 +118,11 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
   }
   if(!game)return json(res,404,{error:'Game not found'});
   return json(res,200,{game,preview,documents:await documentsFor(query,id,game),hubs:(await linksFor(query,id,game,'hub')).map(({url,title})=>({url,title})),sources:(await linksFor(query,id,game,'source')).map(({title,url,kind})=>({title,url,kind}))});
+ }
+ if(path==='/api/community/submissions/filters'&&method==='GET'){
+  const params=new URL(req.url,'http://localhost').searchParams,viewer=await getPlayer(req).catch(()=>null),all=viewer?.admin===true&&params.get('all')==='1';
+  const {rows}=await query("SELECT g.id,g.title FROM games g WHERE g.scope='community' AND ((g.publication='published' AND EXISTS(SELECT 1 FROM knowledge_proposals kp WHERE kp.game_id=g.id AND ($1::boolean OR (kp.status IN ('pending','changes_requested') AND NOT EXISTS(SELECT 1 FROM knowledge_proposals child WHERE child.revision_of=kp.id))))) OR ($1::boolean AND EXISTS(SELECT 1 FROM jobs j WHERE j.game_id=g.id AND j.kind IN ('ingestion','game','source','hub')))) ORDER BY g.title,g.id",[all]);
+  return json(res,200,rows);
  }
  if(path==='/api/community/submissions'&&method==='GET'){
   const params=new URL(req.url,'http://localhost').searchParams,rawGame=params.get('game'),viewer=await getPlayer(req).catch(()=>null);
@@ -421,13 +426,17 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
   const gap=path.match(/^\/api\/admin\/gaps\/([a-f0-9-]{36})$/);
   if(gap&&method==='POST'){const {status}=z.object({status:z.enum(['open','resolved','dismissed'])}).parse(await body(req));await query('UPDATE knowledge_gaps SET status=$1,updated_at=now() WHERE id=$2 AND player_id=$3',[status,gap[1],p.id]);return json(res,200,{ok:true});}
   if(path==='/api/admin/jobs'&&method==='GET'&&new URL(req.url,'http://localhost').searchParams.get('summary')==='1'){
-   const page=summaryPage(new URL(req.url,'http://localhost').searchParams);
+   const params=new URL(req.url,'http://localhost').searchParams,page=summaryPage(params);
    const projection="SELECT j.id,j.game_id,j.kind,j.status,j.created_at,j.error,j.payload->>'path' AS path,g.title,cp.status AS publication_status,cp.pr_number,cp.error AS publication_error,jsonb_build_object('summary',j.result->>'summary','path',j.result->>'path','evaluation',j.result->'evaluation') AS result FROM jobs j JOIN games g ON g.id=j.game_id LEFT JOIN community_publications cp ON cp.id=j.id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub')";
    const order="(status='review') DESC,created_at DESC,id";
+   if(params.has('ids')){
+    const ids=z.array(z.uuid()).min(1).max(50).parse(params.get('ids').split(','));
+    return json(res,200,(await query(projection+' AND j.id=ANY($1::uuid[])', [ids])).rows);
+   }
    if(page){
     const game=new URL(req.url,'http://localhost').searchParams.get('game');
     const values=game?[gameIdSchema.parse(game)]:[];
-    return json(res,200,await fetchSummaryPage(query,projection+(game?' AND j.game_id=$1':''),values,page,'created_at DESC,id',["result->>'summary'","title","coalesce(result->>'path',path)"]));
+    return json(res,200,await fetchSummaryPage(query,projection+(game?' AND j.game_id=$1':''),values,page,'created_at DESC,id',["result->>'summary'","title","coalesce(result->>'path',path)"],{state:summaryStateSql({publication:true})}));
    }
    return json(res,200,(await query("SELECT * FROM ("+projection+") ranked ORDER BY "+order+" LIMIT 200")).rows);
   }

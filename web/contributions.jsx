@@ -91,24 +91,25 @@ function VoteButtons({item:p,me,onVote,busy}){
  return me?<button key={value} className={'vote-button'+(p.my_vote===value?' active':'')} type="button" disabled={busy||reviewState(p)!=='pending'} aria-label={label+' '+p.summary} aria-pressed={p.my_vote===value} onClick={()=>onVote?.(p,p.my_vote===value?0:value)}><Icon size={15}/>{count||0}</button>:<a key={value} className="vote-button" href={signInUrl(path)} aria-label={'Sign in to vote '+(value===1?'up':'down')}><Icon size={15}/>{count||0}</a>
  })}</div><small>{ratio===null?'No votes':Math.round(ratio*100)+'% positive'}</small></div>;
 }
-export function ContributionsTable({items,me,onVote,busyId,showAll=false,remote=null}){
+export function ContributionsTable({items,me,onVote,busyId,showAll=false,remote=null,gameOptions=[],fixedGame=null,more=false,loading=false}){
  const [search,setSearch]=useState(''),[status,setStatus]=useState(showAll?'active':'all'),[game,setGame]=useState(''),[kind,setKind]=useState(''),[sort,setSort]=useState('ratio');
- const games=[...new Map(items.map(i=>[i.game_id,i.game_title])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
- const kinds=[...new Set(items.map(i=>i.kind))];
+ const games=remote?gameOptions.map(g=>[g.id,g.title]):[...new Map(items.map(i=>[i.game_id,i.game_title])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
+ const kinds=remote?(showAll?Object.keys(kindLabel):['edit','note','report']):[...new Set(items.map(i=>i.kind))];
+ const states=showAll?Object.keys(statusLabel).filter(s=>!['pending','review'].includes(s)):['changes_requested','stale','publishing','publication_failed'];
  const filtered=rankedContributions(items,{sort,status,game,kind,search:remote?'':search});
  useEffect(()=>{
   if(!remote)return;
-  const timer=setTimeout(()=>remote({search:search.trim(),sort}),250);
+  const timer=setTimeout(()=>remote({search:search.trim(),sort,status,game,kind}),250);
   return()=>clearTimeout(timer);
- },[search,sort,remote]);
+ },[search,sort,status,game,kind,remote]);
  return <div className="contribution-table-panel">
-  <div className="contribution-toolbar"><label>Search<input type="search" maxLength={200} placeholder="Search contributions…" value={search} onChange={e=>{setSearch(e.target.value);if(remote){setGame('');setKind('');}}}/></label><label>Game<select value={game} onChange={e=>setGame(e.target.value)}><option value="">All games</option>{games.map(([id,title])=><option key={id} value={id}>{title||id}</option>)}</select></label><label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="">All types</option>{kinds.map(k=><option value={k} key={k}>{kindLabel[k]||k}</option>)}</select></label>{showAll&&<label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="active">Active & failed</option><option value="pending">Awaiting review</option><option value="all">All states</option>{[...new Set(items.map(reviewState))].filter(s=>!['pending','review'].includes(s)).map(s=><option key={s} value={s}>{statusLabel[s]||s}</option>)}</select></label>}<label>Order<select value={sort} onChange={e=>setSort(e.target.value)}><option value="ratio">Approval ratio</option><option value="newest">Newest first</option></select></label></div>
-  <div className="contribution-count" role="status">{filtered.length} of {items.length} {remote?'loaded contributions':'contributions'}</div>
+  <div className="contribution-toolbar"><label>Search<input type="search" maxLength={200} placeholder="Search contributions…" value={search} onChange={e=>setSearch(e.target.value)}/></label>{!fixedGame&&<label>Game<select value={game} onChange={e=>setGame(e.target.value)}><option value="">All games</option>{games.map(([id,title])=><option key={id} value={id}>{title||id}</option>)}</select></label>}<label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="">All types</option>{kinds.map(k=><option value={k} key={k}>{kindLabel[k]||k}</option>)}</select></label><label>Status<select value={status} onChange={e=>setStatus(e.target.value)}>{showAll&&<option value="active">Active & failed</option>}<option value="pending">Awaiting review</option><option value="all">All states</option>{states.map(s=><option key={s} value={s}>{statusLabel[s]||s}</option>)}</select></label><label>Order<select value={sort} onChange={e=>setSort(e.target.value)}><option value="ratio">Approval ratio</option><option value="newest">Newest first</option></select></label></div>
+  <div className="contribution-count" role="status">{remote?filtered.length+' loaded matches':filtered.length+' of '+items.length+' contributions'}</div>
   <div className="contribution-table-scroll" role="region" aria-label="Community contributions" tabIndex={0}><table className="contribution-table"><thead><tr><th scope="col">Contribution</th><th scope="col">Game</th><th scope="col">Community vote</th><th scope="col">AI judge</th><th scope="col">Status</th><th scope="col">Submitted</th><th scope="col">Review</th></tr></thead><tbody>{filtered.map(p=>{
    const href=p.adminJob?'/community/review?job='+encodeURIComponent(p.id):'/contributions?id='+encodeURIComponent(p.id),assessment=p.ai_assessment;
    const state=reviewState(p);
    return <tr key={(p.adminJob?'job:':'proposal:')+p.id}><td><a className="contribution-title" href={href}>{p.summary||kindLabel[p.kind]||p.kind}</a><small>{kindLabel[p.kind]||p.kind}{p.path?' · '+p.path:''}{p.author?' · '+p.author:''}</small></td><td>{p.game_title}</td><td><VoteButtons item={p} me={me} onVote={onVote} busy={busyId===p.id}/></td><td><span className={'contribution-safety '+(assessment?.safety||'unknown')}>{assessment?(assessment.safety||'unknown').replaceAll('_',' '):'Pending'}</span><small>{assessment?.recommendation?'Recommendation: '+assessment.recommendation.replaceAll('_',' '):'Not assessed'}</small></td><td><span className={'status '+state}>{statusLabel[state]||state}</span>{p.status==='failed'&&p.error&&<small className="error">{p.error}</small>}{p.publication_status&&<small>GitHub: {p.publication_status}{p.pr_number?' · #'+p.pr_number:''}</small>}</td><td>{new Date(p.created_at).toLocaleDateString()}</td><td><a className={'contribution-review-link '+(me?.admin&&['pending','review'].includes(state)?'is-admin':'')} href={href}>{me?.admin&&['pending','review'].includes(state)?'Review':'View'} <GitPullRequest size={14}/></a></td></tr>;
-  })}</tbody></table>{!filtered.length&&<p className="contribution-empty muted">No matches in the loaded contributions.</p>}</div>
+  })}</tbody></table>{!filtered.length&&!loading&&<p className="contribution-empty muted">{more?'No matches in this batch. Load more to continue.':'No matching contributions.'}</p>}</div>
  </div>;
 }
 const jobRow=j=>({id:j.id,adminJob:true,game_id:j.game_id,game_title:j.title,kind:j.kind,status:j.status,summary:j.result?.summary||kindLabel[j.kind]||j.kind,path:j.result?.path||j.path,error:j.error,created_at:j.created_at,ai_assessment:j.result?.evaluation,publication_status:j.publication_status,pr_number:j.pr_number});
@@ -117,18 +118,20 @@ export function SubmissionsPanel({gameId=null,me=null,refreshKey=0,notify,showAl
  return <PagedPanel key={JSON.stringify([gameId,me?.id,all,refreshKey])} gameId={gameId} me={me} notify={notify} all={all}/>;
 }
 function PagedPanel({gameId,me,notify,all}){
- const [filter,setFilter]=useState({search:'',sort:'ratio'});
- const change=React.useCallback(next=>setFilter(old=>old.search===next.search&&old.sort===next.sort?old:next),[]);
+ const [filter,setFilter]=useState({search:'',sort:'ratio',status:all?'active':'all',game:'',kind:''});
+ const change=React.useCallback(next=>setFilter(old=>Object.keys(next).every(k=>old[k]===next[k])?old:next),[]);
+ const [gameOptions,setGameOptions]=useState([]);
+ useEffect(()=>{if(gameId)return;const controller=new AbortController();api('/api/community/submissions/filters'+(all?'?all=1':''),undefined,{signal:controller.signal}).then(rows=>{if(!controller.signal.aborted)setGameOptions(rows)}).catch(()=>{});return()=>controller.abort();},[gameId,all]);
  const [items,setItems]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busyId,setBusyId]=useState('');
  const [more,setMore]=useState(false),loader=React.useRef(null);
  useEffect(()=>{
   const controller=new AbortController(),{signal}=controller;
   let proposals=0,jobs=all?0:null,pending=false,timer;
-  const activePages=new Set();
+  const activeJobs=new Set();
   setItems([]);setMore(false);setError('');
   function request(admin,offset){
-   const params=new URLSearchParams({summary:'1',offset:String(offset),q:filter.search,sort:filter.sort});
-   if(gameId)params.set('game',gameId);
+   const params=new URLSearchParams({summary:'1',offset:String(offset),q:filter.search,sort:filter.sort,status:filter.status,kind:filter.kind});
+   if(gameId||filter.game)params.set('game',gameId||filter.game);
    if(all)params.set('all','1');
    return api((admin?'/api/admin/jobs?':'/api/community/submissions?')+params,undefined,{signal});
   }
@@ -140,21 +143,29 @@ function PagedPanel({gameId,me,notify,all}){
     return [...byId.values()];
    });
   }
-  function applyJobs(offset,rows){
-   if(rows.some(j=>['queued','running'].includes(j.status)))activePages.add(offset);
-   else activePages.delete(offset);
-   merge(rows.filter(j=>!gameId||j.game_id===gameId).map(jobRow));
+  function applyJobs(rows){
+   for(const job of rows){
+    if(['queued','running'].includes(job.status))activeJobs.add(job.id);
+    else activeJobs.delete(job.id);
+   }
+   merge(rows.map(jobRow));
   }
   function schedule(){
    clearTimeout(timer);
-   if(!signal.aborted&&activePages.size)timer=setTimeout(poll,4000);
+   if(!signal.aborted&&activeJobs.size)timer=setTimeout(poll,4000);
   }
   async function poll(){
    try{
-    for(const offset of [...activePages]){
-     const page=await request(true,offset);
+    const ids=[...activeJobs];
+    for(let i=0;i<ids.length;i+=50){
+     const batch=ids.slice(i,i+50),params=new URLSearchParams({summary:'1',ids:batch.join(',')});
+     const rows=await api('/api/admin/jobs?'+params,undefined,{signal});
      if(signal.aborted)return;
-     applyJobs(offset,page.items);
+     const found=new Set(rows.map(j=>j.id));
+     const removed=new Set(batch.filter(id=>!found.has(id)));
+     for(const id of removed)activeJobs.delete(id);
+     if(removed.size)setItems(old=>old.filter(item=>!item.adminJob||!removed.has(item.id)));
+     applyJobs(rows);
     }
    }catch(e){if(!signal.aborted)setError(e.message);}
    finally{schedule();}
@@ -166,7 +177,7 @@ function PagedPanel({gameId,me,notify,all}){
     const [p,j]=await Promise.all([proposals===null?null:request(false,proposals),jobs===null?null:request(true,jobs)]);
     if(signal.aborted)return;
     if(p){merge(p.items);proposals=p.next;}
-    if(j){applyJobs(jobs,j.items);jobs=j.next;schedule();}
+    if(j){applyJobs(j.items);jobs=j.next;schedule();}
     setMore(proposals!==null||jobs!==null);
    }catch(e){if(!signal.aborted){setError(e.message);setMore(true);}}
    finally{pending=false;if(!signal.aborted)setLoading(false);}
@@ -185,7 +196,7 @@ function PagedPanel({gameId,me,notify,all}){
  }
  return <div className="submissions-panel">
   {error&&<p className="error" role="alert">{error}</p>}
-  <ContributionsTable items={items} me={me} onVote={vote} busyId={busyId} showAll={all} remote={change}/>
+  <ContributionsTable items={items} me={me} onVote={vote} busyId={busyId} showAll={all} remote={change} gameOptions={gameOptions} fixedGame={gameId} more={more} loading={loading}/>
   {loading?<p className="muted" role="status">Loading contributions…</p>:more&&<button className="secondary" onClick={()=>loader.current?.()}>Load more contributions</button>}
  </div>;
 }
