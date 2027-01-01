@@ -231,7 +231,7 @@ export async function submitProposal(player,gameId,input){
 export async function listProposals({gameId=null,viewerId=null,includeAll=false,summaryOnly=false,id=null,page=null,sql=query}={}){
  const values=[viewerId||null];
  let where="g.scope='community' AND g.publication='published'";
- if(!includeAll)where+=" AND kp.status='pending'";
+ if(!includeAll)where+=" AND kp.status IN ('pending','changes_requested')";
  if(gameId){values.push(gameId);where+=' AND kp.game_id=$'+values.length;}
  if(id){values.push(id);where+=' AND kp.id=$'+values.length;}
  const git=communityGitEnabled();
@@ -258,6 +258,36 @@ export async function readProposal(id,viewer=null,sql=query){
  if(!rows.length)throw failure('Contribution not found',404);
  return rows[0];
 }
+// Discussion follows the proposal's public visibility. Private jobs have no thread.
+export async function listProposalComments(id,viewer,before=null,sql=query){
+ const {rows}=await sql(`SELECT c.id::text,c.message,c.created_at,c.author
+  FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id
+  LEFT JOIN LATERAL (
+   SELECT kpc.id,kpc.message,kpc.created_at,COALESCE(p.username,'Contributor') AS author
+   FROM knowledge_proposal_comments kpc JOIN players p ON p.id=kpc.player_id
+   WHERE kpc.proposal_id=kp.id AND ($3::bigint IS NULL OR kpc.id<$3::bigint)
+   ORDER BY kpc.id DESC LIMIT 41
+  ) c ON true
+  WHERE kp.id=$1 AND g.scope='community' AND g.publication='published'
+    AND ($2::boolean OR kp.status IN ('pending','changes_requested'))
+  ORDER BY c.id DESC NULLS LAST`,[id,viewer?.admin===true,before]);
+ if(!rows.length)throw failure('Contribution not found',404);
+ const items=rows.filter(row=>row.id!=null).slice(0,40);
+ return {items,next:rows.length>40?items.at(-1).id:null};
+}
+export async function addProposalComment(id,player,message){
+ if(typeof message!=='string'||!message.trim()||message.trim().length>2000)throw failure('Enter a comment up to 2000 characters.',400);
+ return transaction(async sql=>{
+  const row=(await sql("SELECT kp.status FROM knowledge_proposals kp JOIN games g ON g.id=kp.game_id WHERE kp.id=$1 AND g.scope='community' AND g.publication='published' FOR UPDATE OF kp",[id])).rows[0];
+  if(!row)throw failure('Contribution not found',404);
+  if(!['pending','changes_requested'].includes(row.status)||communityGitEnabled()&&await publicationStatus(id,sql))throw failure('Discussion is closed.',409);
+  return (await sql(`WITH inserted AS (
+   INSERT INTO knowledge_proposal_comments(proposal_id,player_id,message) VALUES($1,$2,$3)
+   RETURNING id,player_id,message,created_at
+  ) SELECT i.id::text,i.message,i.created_at,COALESCE(p.username,'Contributor') AS author
+    FROM inserted i JOIN players p ON p.id=i.player_id`,[id,player,message.trim()])).rows[0];
+ });
+}
 export async function voteProposal(player,id,value){
  if(![-1,0,1].includes(value))throw failure('Invalid vote.',400);
  return transaction(async sql=>{
@@ -278,10 +308,12 @@ export async function reviewProposal(id,reviewer,action,{reason=""}={}){
   if(!proposal)throw failure('Submission not found',404);
   if(proposal.status!=='pending')throw failure('Submission is not awaiting review.');
   if(communityGitEnabled()&&await publicationStatus(id,sql))throw failure('Publication already approved; use the publication retry control if needed.');
-  if(action==='reject'){
-   if(!String(reason||'').trim())throw failure('Enter a reason for rejecting this contribution.',400);
-   await sql("UPDATE knowledge_proposals SET status='rejected',reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000)]);
-   return {status:'rejected'};
+  if(action==='reject'||action==='request-changes'){
+   if(!String(reason||'').trim())throw failure('Enter a reason for this review decision.',400);
+   if(action==='request-changes'&&proposal.publication!=='published')throw failure('Game is not published.');
+   const status=action==='reject'?'rejected':'changes_requested';
+   await sql("UPDATE knowledge_proposals SET status=$4,reviewed_by=$2,reviewed_at=now(),updated_at=now(),review_reason=$3 WHERE id=$1",[id,reviewer,String(reason).trim().slice(0,1000),status]);
+   return {status};
   }
   if(action!=='approve')throw failure('Unsupported review action.',400);
   if(proposal.publication!=='published')throw failure('Game is not published.');

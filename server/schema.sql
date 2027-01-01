@@ -240,7 +240,7 @@ CREATE TABLE IF NOT EXISTS knowledge_proposals (
  source_url text NOT NULL DEFAULT '',
  author_player_id uuid NOT NULL REFERENCES players(id),
  license_granted boolean NOT NULL DEFAULT false,
- status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','withdrawn','stale')),
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','withdrawn','stale','changes_requested')),
  ai_assessment jsonb,
  reviewed_by uuid REFERENCES players(id),
  reviewed_at timestamptz,
@@ -249,6 +249,21 @@ CREATE TABLE IF NOT EXISTS knowledge_proposals (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE knowledge_proposals ADD COLUMN IF NOT EXISTS review_reason text NOT NULL DEFAULT '';
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='knowledge_proposals'::regclass AND conname='knowledge_proposals_status_check' AND pg_get_constraintdef(oid) NOT LIKE '%changes_requested%') THEN
+  ALTER TABLE knowledge_proposals DROP CONSTRAINT knowledge_proposals_status_check;
+  ALTER TABLE knowledge_proposals ADD CONSTRAINT knowledge_proposals_status_check CHECK(status IN ('pending','approved','rejected','withdrawn','stale','changes_requested'));
+ END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS knowledge_proposal_comments (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ proposal_id uuid NOT NULL REFERENCES knowledge_proposals(id) ON DELETE CASCADE,
+ player_id uuid NOT NULL REFERENCES players(id),
+ message text NOT NULL CHECK(char_length(message) BETWEEN 1 AND 2000),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS knowledge_proposal_comments_thread_idx ON knowledge_proposal_comments(proposal_id,id DESC);
+
 CREATE INDEX IF NOT EXISTS knowledge_proposals_game_status_idx ON knowledge_proposals(game_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS knowledge_proposals_author_created_idx ON knowledge_proposals(author_player_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS knowledge_proposal_votes (

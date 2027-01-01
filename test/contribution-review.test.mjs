@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {approvalRatio,rankedContributions} from '../web/contribution-ranking.mjs';
-import {listProposals,readProposal} from '../server/community.mjs';
+import {listProposals,readProposal,listProposalComments} from '../server/community.mjs';
 import {evaluateProposal} from '../server/review.mjs';
 
 test('ranked contributions prioritize positive ratio and break ties by voter count, without treating no votes as 100%',()=>{
@@ -18,11 +18,20 @@ test('summary excludes draft bodies, detail uses the immutable base revision, an
  assert.match(calls[0].statement,/upvotes::float/);
  await readProposal('p',{id:'viewer',admin:false},sql);
  assert.match(calls[1].statement,/dr\.revision=kp\.base_revision/);
- assert.match(calls[1].statement,/kp\.status='pending'/);
+ assert.match(calls[1].statement,/kp\.status IN \('pending','changes_requested'\)/);
  assert.deepEqual(calls[1].params,['viewer','p']);
  await readProposal('p',{id:'admin',admin:true},sql);
- assert.doesNotMatch(calls[2].statement,/kp\.status='pending'/);
+ assert.doesNotMatch(calls[2].statement,/kp\.status IN \('pending','changes_requested'\)/);
  await assert.rejects(readProposal('p',null,async()=>({rows:[]})),/not found/);
+ const page=await listProposalComments('p',{admin:false},'100',async(statement,params)=>{
+  assert.match(statement,/g.scope='community' AND g.publication='published'/);
+  assert.match(statement,/kp.status IN \('pending','changes_requested'\)/);
+  assert.deepEqual(params,['p',false,'100']);
+  return {rows:Array.from({length:41},(_,i)=>({id:String(99-i)}))};
+ });
+ assert.equal(page.items.length,40);
+ assert.equal(page.next,'60');
+ await assert.rejects(listProposalComments('private',null,null,async()=>({rows:[]})),/not found/);
 });
 test('judge safety cannot be mistaken for permission to auto-publish or a positive recommendation',async()=>{
  const result=await evaluateProposal({}, {},async()=>JSON.stringify({safety:'unsafe',recommendation:'approve',confidence:0.95,reason:'Fixture conflict',evidence:[],conflicts:[],spoilers:false}));
