@@ -5,14 +5,25 @@ import {warnBackground} from './background.mjs';
 import {measureQuery} from './performance.mjs';
 import {checkJobAdmission} from './job-limits.mjs';
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
+import {withDatabaseLock,KNOWLEDGE_SYNC_LOCK} from './db-locks.mjs';
 import {invalidateGameKnowledge} from './knowledge-cache.mjs';
 const poolMax=Number(process.env.DATABASE_POOL_MAX);
 export const db=new pg.Pool({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:5000,...(Number.isFinite(poolMax)&&poolMax>=1?{max:Math.floor(poolMax)}:{max:20})});
 db.on('error',()=>warnBackground('Idle database connection lost; pool will reconnect'));
 export const query=(sql,values=[])=>measureQuery(()=>db.query(sql,values));
 export async function init(){
- await query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));
+ // The startup advisory lock also covers Better Auth migrations. Reapply
+ // idempotent schema DDL only when its exact content changes, not on every deploy.
+ const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
+ const digest=createHash('sha256').update(schema).digest('hex');
+ await documentTransaction(async sql=>{
+  await sql("SET LOCAL lock_timeout='3s'");
+  await sql('CREATE TABLE IF NOT EXISTS bettergaming_schema_state (singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), digest text NOT NULL)');
+  if((await sql('SELECT digest FROM bettergaming_schema_state WHERE singleton=true')).rows[0]?.digest===digest)return;
+  await sql(schema);
+  await sql('INSERT INTO bettergaming_schema_state(singleton,digest) VALUES(true,$1) ON CONFLICT(singleton) DO UPDATE SET digest=EXCLUDED.digest',[digest]);
+ });
  // The app no longer ships or imports community guides. A confirmed legacy
  // database may be retained for rollback, but clean installations use Git.
  const legacy=(await query("SELECT EXISTS(SELECT 1 FROM documents d JOIN games g ON g.id=d.game_id WHERE g.scope='community') AS present")).rows[0]?.present===true;
@@ -35,12 +46,20 @@ export async function init(){
   invalidateGameKnowledge(game);
  }
 }
-export function syncKnowledge(){return syncCommunityGit(documentTransaction);}
-async function documentTransaction(fn){
- const client=await db.connect(),sql=client.query.bind(client);
+let knowledgeSync;
+export function syncKnowledge(){
+ if(!communityGitEnabled())return Promise.resolve(null);
+ if(knowledgeSync)return knowledgeSync;
+ // Fetch, validation, manifest writes and the validated Git ref share one
+ // cross-container lock. Both periodic sync and publication use this path.
+ knowledgeSync=withDatabaseLock(KNOWLEDGE_SYNC_LOCK,client=>syncCommunityGit(fn=>documentTransaction(fn,client))).finally(()=>{knowledgeSync=null;});
+ return knowledgeSync;
+}
+async function documentTransaction(fn,existing){
+ const client=existing||await db.connect(),sql=client.query.bind(client);let broken=false;
  try{await sql('BEGIN');await fn(sql);await sql('COMMIT');}
- catch(error){await sql('ROLLBACK');throw error;}
- finally{client.release();}
+ catch(error){try{await sql('ROLLBACK');}catch{broken=true;}throw error;}
+ finally{if(!existing)client.release(broken);}
 }
 export async function ensurePlayerGame(player,game){await query('INSERT INTO player_games(player_id,game_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[player,game]);}
 export async function memory(player,game){
