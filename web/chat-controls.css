@@ -43,9 +43,22 @@
 @media (hover:hover) {
  .chat-jump:hover { border-color: var(--lime); }
 }
+/* Lightweight chat surfaces. The transcript owns the whitespace, not toolbars. */
+.chat .messages .message{margin-bottom:20px;gap:8px;line-height:1.6}
+.chat .messages .message.user{align-items:center}
+.chat .messages .message.user .message-body{border:0;background:#28322d;color:#edf1ed;border-radius:19px 19px 5px 19px;padding:10px 14px;max-width:85%;min-width:0}
+.chat .messages .message.user .message-actions{align-self:center}
+.chat .messages .message.assistant .message-body{display:flow-root}
+.message-prose>:last-child{margin-bottom:0}
+.message-copy-float{float:right;margin:0 0 2px 6px}
+.assistant-message-meta{display:flex;align-items:flex-start;gap:4px;margin-bottom:4px}
+.assistant-message-meta .chat-research{flex:1;min-width:0;margin:0}
+.assistant-message-meta .chat-research summary{min-height:32px}
+.assistant-message-meta .message-action-trigger{align-self:flex-start}
+.chat .message.assistant .game-widget-stack,.chat .message.assistant .markdown-table-wrap{clear:both}
 /* Full-width writing area while editing; a single row when idle on mobile. */
-.chat .composer { padding:8px; border-radius:22px; }
-.chat .composer:focus-within { border-color:var(--lime); outline:none; }
+.chat .composer { padding:8px; border-radius:24px; background:#1c2025; border-color:#ffffff1c; box-shadow:0 4px 20px #0003; }
+.chat .composer:focus-within { border-color:#7a9262; outline:none; }
 .chat .composer > textarea {
  width:100%; min-width:0; min-height:84px; max-height:clamp(84px,28dvh,220px);
  margin:0; padding:6px 8px; font-size:16px; line-height:1.5;
@@ -83,6 +96,14 @@
 .research-state.done { color:var(--lime); }
 .research-state.error { color:#ffb6a8; }
 @media(max-width:760px) {
+ .chat .messages{padding-inline:13px}
+ .chat .messages .message{margin-bottom:19px;gap:4px}
+ .chat .messages .message.assistant .assistant-avatar{display:none}
+ .chat .messages .message.user .message-body{max-width:calc(100% - 48px);padding:9px 13px}
+ .chat .messages .message.user .message-body:only-child{max-width:86%}
+ .assistant-message-meta .chat-research summary{min-height:38px}
+ .chat-jump{width:44px;height:44px;padding:0;border-color:#ffffff18;background:#252b32ed;color:#edf1ed;box-shadow:0 4px 16px #0006}
+ .chat-jump span{display:none}
  .chat .composer > textarea { min-height:36px; }
  .chat .composer.composer-focused > textarea { min-height:84px; }
  .chat .composer.composer-compact { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px; padding:5px 6px; }
