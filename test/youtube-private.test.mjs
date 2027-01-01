@@ -100,15 +100,24 @@ test('audio fallback probes ffmpeg with -version and completes without real down
   await writeFile(ff,'#!/bin/sh\nif [ "$1" = "-version" ]; then exit 0; fi\nif [ "$1" = "--version" ]; then exit 8; fi\nfor arg in "$@"; do last="$arg"; done\nprintf fake > "$last"\n',{mode:0o700});
   process.env.YT_DLP_PATH=yt;process.env.FFMPEG_PATH=ff;process.env.OPENROUTER_API_KEY='test-key';process.env.TRANSCRIPTION_URL='https://transcriptfetch.com';process.env.TRANSCRIPTION_API_KEY='test-fallback-key';
   const calls=[];
+  let audioFails=false;
   const fetchImpl=async(url)=>{
-   if(String(url).includes('transcriptfetch.com')){calls.push('captions');return new Response(JSON.stringify({error:'No captions'}),{status:404});}
-   assert.match(url,/openrouter\.ai/);calls.push('audio');return new Response(JSON.stringify({text:'Authorized speech fixture.'}),{status:200});
+   if(String(url).includes('transcriptfetch.com')){
+    calls.push('captions');
+    return new Response(JSON.stringify({data:{kind:'transcript',video_id:'XxMB1egPXls',platform:'youtube',duration:100,source:'captions',title:'Fixture',language:'en',text:'Fallback public caption fixture.'}}),{status:200});
+   }
+   assert.match(url,/openrouter\.ai/);calls.push('audio');
+   return new Response(JSON.stringify(audioFails?{error:'Unavailable'}:{text:'Authorized speech fixture.'}),{status:audioFails?503:200});
   };
   const result=await extractYouTube('https://youtu.be/XxMB1egPXls',{title:'Fixture',fetchImpl});
   assert.equal(result.text,'Authorized speech fixture.');assert.match(result.method,/Audio transcription/);
-  assert.deepEqual(calls,['captions','audio']);
+  assert.deepEqual(calls,['audio']);
+  calls.length=0;audioFails=true;
+  const fallback=await extractYouTube('https://youtu.be/XxMB1egPXls',{title:'Fixture',fetchImpl});
+  assert.match(fallback.method,/TranscriptFetch/);
+  assert.deepEqual(calls,['audio','captions']);
   calls.length=0;
-  await extractYouTube('https://youtu.be/XxMB1egPXls',{title:'Fixture',audio:true,fetchImpl});
+  await assert.rejects(extractYouTube('https://youtu.be/XxMB1egPXls',{title:'Fixture',audio:true,fetchImpl}),/OpenRouter transcription failed/);
   assert.deepEqual(calls,['audio']);
  }finally{keys.forEach((key,i)=>{if(previous[i]===undefined)delete process.env[key];else process.env[key]=previous[i]});await rm(dir,{recursive:true,force:true})}
 });
@@ -131,9 +140,9 @@ test('native failure uses the configured TranscriptFetch SDK once for public cap
   };
   const result=await extractYouTube('https://youtu.be/XxMB1egPXls',{fetchImpl,maxChars:10});
   assert.equal(calls,1);assert.match(result.method,/TranscriptFetch/);assert.equal(result.text,'Public aut');assert.equal(result.truncated,true);
-  await writeFile(yt,'#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\ncase "$*" in *--skip-download*) exit 0;; esac\necho "Unexpected audio download" >&2\nexit 8\n',{mode:0o700});
-  const beforeAudio=await extractYouTube('https://youtu.be/XxMB1egPXls',{fetchImpl});
-  assert.equal(calls,2);assert.match(beforeAudio.method,/TranscriptFetch/);
+  await writeFile(yt,'#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\ncase "$*" in *--skip-download*) exit 0;; esac\necho "Audio download unavailable" >&2\nexit 8\n',{mode:0o700});
+  const afterAudioFailure=await extractYouTube('https://youtu.be/XxMB1egPXls',{fetchImpl});
+  assert.equal(calls,2);assert.match(afterAudioFailure.method,/TranscriptFetch/);
   await assert.rejects(extractYouTube('https://youtu.be/XxMB1egPXls',{fetchImpl,maxDuration:50}),{code:'YOUTUBE_DURATION_LIMIT'});assert.equal(calls,3);
   await writeFile(yt,'#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\necho "Private video. Sign in." >&2\nexit 1\n',{mode:0o700});
   await assert.rejects(extractYouTube('https://youtu.be/XxMB1egPXls',{fetchImpl}),/requires sign-in/);assert.equal(calls,3);
