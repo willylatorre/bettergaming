@@ -52,3 +52,28 @@
 .progression-steps li{min-width:0;align-items:baseline}
 .progression-steps li>svg{flex:none}
 .progression-steps li span{background:#ffffff07;color:#d9dfe5;padding:4px 7px;min-width:0}
+
+.equipment-comparison { container-type: inline-size; }
+.equipment-table .comparison-table { border-collapse: separate; border-spacing: 0; }
+.equipment-table .comparison-table th,
+.equipment-table .comparison-table td { overflow-wrap: anywhere; min-width: 7rem; }
+.equipment-table .comparison-table th:first-child {
+ position: sticky;
+ inset-inline-start: 0;
+ z-index: 1;
+ width: 7rem;
+ background: var(--surface);
+ box-shadow: 1px 0 var(--border);
+}
+.equipment-options { display: none; }
+@container (max-width: 420px) {
+ .equipment-table { display: none; }
+ .equipment-options { display: grid; gap: 8px; }
+ .equipment-option { padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: #111419; overflow-wrap: anywhere; }
+ .equipment-option h4 { margin: 0 0 6px; font-size: 14px; color: #eef1ee; }
+ .equipment-option dl { margin: 0; }
+ .equipment-option dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; padding: 4px 0; font-size: 13px; line-height: 1.45; }
+ .equipment-option dl > div + div { border-top: 1px solid var(--border); }
+ .equipment-option dt { color: var(--muted); }
+ .equipment-option dd { margin: 0; }
+}

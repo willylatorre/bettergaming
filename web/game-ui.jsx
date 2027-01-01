@@ -28,7 +28,31 @@ function CharacterProfile({props}){
 }
 function EquipmentComparison({props}){
  const labels=[...new Set(props.items.flatMap(item=>item.stats.map(stat=>stat.label)))];
- return <Widget title={props.title} icon={Swords}><div className="comparison-table-wrap" tabIndex={0} aria-label={props.title+' comparison'}><table className="comparison-table"><thead><tr><th scope="col">Attribute</th>{props.items.map((item,i)=><th scope="col" key={i}>{item.name}</th>)}</tr></thead><tbody>{labels.map(label=><tr key={label}><th scope="row">{label}</th>{props.items.map((item,i)=><td key={i}>{item.stats.find(stat=>stat.label===label)?.value??'—'}</td>)}</tr>)}<tr><th scope="row">Tradeoff</th>{props.items.map((item,i)=><td key={i}>{item.tradeoff}</td>)}</tr></tbody></table></div></Widget>;
+ return <Widget title={props.title} icon={Swords}>
+  <div className="equipment-comparison">
+   <div className="comparison-table-wrap equipment-table" tabIndex={0} role="region" aria-label={props.title+' comparison'}>
+    <table className="comparison-table">
+     <thead><tr><th scope="col">Attribute</th>{props.items.map((item,i)=><th scope="col" key={i}>{item.name}</th>)}</tr></thead>
+     <tbody>
+      {labels.map(label=><tr key={label}>
+       <th scope="row">{label}</th>
+       {props.items.map((item,i)=><td key={i}>{item.stats.find(stat=>stat.label===label)?.value??'—'}</td>)}
+      </tr>)}
+      <tr><th scope="row">Tradeoff</th>{props.items.map((item,i)=><td key={i}>{item.tradeoff}</td>)}</tr>
+     </tbody>
+    </table>
+   </div>
+   <div className="equipment-options">
+    {props.items.map((item,i)=><article className="equipment-option" key={i}>
+     <h4>{item.name}</h4>
+     <dl>
+      {item.stats.map((stat,j)=><div key={j}><dt>{stat.label}</dt><dd>{stat.value}</dd></div>)}
+      <div><dt>Tradeoff</dt><dd>{item.tradeoff}</dd></div>
+     </dl>
+    </article>)}
+   </div>
+  </div>
+ </Widget>;
 }
 function ProgressionPath({props}){
  return <Widget title={props.title} icon={Route}><div className="progression-list">{props.rows.map((row,i)=><div className="progression-row" key={i}><strong>{row.name}</strong><ol className="progression-steps">{row.steps.map((step,j)=><li key={j}>{j>0&&<ArrowRight size={14} aria-hidden="true"/>}<span>{step}</span></li>)}</ol></div>)}</div></Widget>;
