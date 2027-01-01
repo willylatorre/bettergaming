@@ -189,7 +189,7 @@ export function transcriptFetchOrigin(value = process.env.TRANSCRIPTION_URL) {
   } catch { return null; }
 }
 
-// Try public captions before the much more expensive download/STT path.
+// TranscriptFetch is the last resort after the budgeted OpenRouter audio path.
 // The provider is optional and receives only the canonical public video ID.
 async function providerCaptions(id,url,{lang,title,maxDuration,maxChars,fetchImpl}){
   const baseUrl=transcriptFetchOrigin(),apiKey=process.env.TRANSCRIPTION_API_KEY;
@@ -220,7 +220,7 @@ export async function extractYouTube(inputUrl,options={}){
   const nativeAvailable=await hasCommand(ytDlp());
   const workDir=nativeAvailable?mkdtempSync(join(tmpdir(),'bg-youtube-')):null;
   try{
-    let result=null,captionError=null,providerError=null,method='YouTube captions';
+    let result=null,captionError=null,method='YouTube captions';
     if(!nativeAvailable)captionError=ytError('YouTube extraction is unavailable: yt-dlp is not installed on this server.',503,'DEPENDENCY_MISSING');
     else if(!audio){
       try{result=await extractCaptions(url,workDir,lang,maxDuration);if(!result?.text?.trim())result=null;}
@@ -231,27 +231,31 @@ export async function extractYouTube(inputUrl,options={}){
         console.warn('YouTube captions issue:',error.code||'extraction failed');
       }
     }
-    if(!result&&!audio){
-      try{
-        const remote=await providerCaptions(id,url,{lang,title,maxDuration,maxChars,fetchImpl});
-        if(remote)return remote;
-      }catch(error){
-        if(error.code==='YOUTUBE_DURATION_LIMIT')throw error;
-        providerError=error;
-      }
-    }
     if(!result){
-      // When the native tool is missing or its IP is blocked, downloading the
-      // same video again cannot usefully recover the failure.
-      if(!nativeAvailable||['DEPENDENCY_MISSING','YOUTUBE_SERVER_ACCESS'].includes(captionError?.code)){
-        if(providerError)captionError.message+=' '+providerError.message+' Provide an authorized transcript or notes instead.';
-        throw captionError;
+      let nativeError=captionError;
+      // Only skip audio when native extraction cannot proceed. OpenRouter
+      // transcription is covered by the existing budget; TranscriptFetch is
+      // a separate paid service and should never be tried first.
+      const nativeBlocked=!nativeAvailable||['DEPENDENCY_MISSING','YOUTUBE_SERVER_ACCESS'].includes(captionError?.code);
+      if(!nativeBlocked){
+        if(!audio)console.warn('No usable YouTube captions found; falling back to audio transcription.');
+        try{result=await transcribeAudio(url,workDir,maxDuration,lang,fetchImpl);method='Audio transcription';}
+        catch(error){
+          if(audio||['YOUTUBE_ACCESS_RESTRICTED','YOUTUBE_RATE_LIMIT'].includes(error.code))throw error;
+          error.message=[captionError?.message||'No usable captions were available.','Audio fallback: '+error.message].join(' ');
+          nativeError=error;
+        }
       }
-      if(!audio)console.warn('No usable YouTube captions found; falling back to audio transcription.');
-      try{result=await transcribeAudio(url,workDir,maxDuration,lang,fetchImpl);method='Audio transcription';}
-      catch(error){
-        if(!audio)error.message=[captionError?.message||'No usable captions were available.',providerError?.message,'Audio fallback: '+error.message].filter(Boolean).join(' ');
-        throw error;
+      if(!result){
+        if(audio)throw nativeError;
+        try{
+          const remote=await providerCaptions(id,url,{lang,title,maxDuration,maxChars,fetchImpl});
+          if(remote)return remote;
+        }catch(error){
+          if(error.code==='YOUTUBE_DURATION_LIMIT')throw error;
+          nativeError.message+=' '+error.message+' Provide an authorized transcript or notes instead.';
+        }
+        throw nativeError;
       }
     }
     const videoTitle=title||await googleVideoTitle(url,maxDuration)||id;
