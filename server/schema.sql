@@ -63,6 +63,10 @@ CREATE INDEX IF NOT EXISTS messages_player_game_idx ON messages(player_id,game_i
 -- payloads; message text, ids, activity and memory remain unchanged.
 ALTER TABLE messages DROP COLUMN IF EXISTS images;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS request_id uuid;
+-- Keep the originating question and current attempt durable without storing attachments.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_message_id bigint REFERENCES messages(id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS chat_attempt_id uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS messages_reply_to_idx ON messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS messages_request_idx ON messages(player_id,game_id,request_id) WHERE request_id IS NOT NULL;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS activity jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS live_sources jsonb NOT NULL DEFAULT '[]'::jsonb;

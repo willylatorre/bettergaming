@@ -105,7 +105,7 @@ const Composer=memo(function Composer({title,busy,blocked,error,onSend,onStop,re
  return <div className="composer-wrap">
   {error&&<div className="error" role="alert">{error.message}</div>}
   {notice&&<div className="error" role="alert">{notice}</div>}
-  {recovery&&<div className="composer-recovery" role="status"><div><strong>Message not confirmed</strong><span>{recovery.text}{recovery.images.length?' · '+recovery.images.length+' attached':''}</span></div><button className="secondary" type="button" disabled={busy} onClick={onRetry}>Retry</button><button className="secondary" type="button" disabled={busy} onClick={onDiscard}>Discard</button></div>}
+  {recovery&&<div className="composer-recovery" role="status"><div><strong>{recovery.confirmedId?'Reply interrupted':'Message not confirmed'}</strong><span>{recovery.text}{recovery.images.length?' · '+recovery.images.length+' attached':''}{recovery.confirmedId?' · Retry starts a new generation.':''}</span></div><button className="secondary" type="button" disabled={busy} onClick={onRetry}>Retry</button><button className="secondary" type="button" disabled={busy} onClick={onDiscard}>Discard</button></div>}
   <form className={'composer'+(compact?' composer-compact':focused?' composer-focused':'')} onSubmit={submit} onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void attach(e.dataTransfer.files);}}}>
    {images.length>0&&<div className="composer-images">{images.map((url,i)=><div className="composer-image" key={i}><img src={url} alt={'Screenshot '+(i+1)}/><button type="button" aria-label={'Remove screenshot '+(i+1)} onClick={()=>setImages(old=>old.filter((_,j)=>j!==i))}><X size={13}/></button></div>)}</div>}
    <textarea ref={input} rows={1} value={prompt}
@@ -204,7 +204,7 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
  const [transport]=useState(()=>new DefaultChatTransport({
   api:'/api/games/'+game.id+'/chat',
   fetch:async(...args)=>{const trace=chatPerf.current,response=await apiFetch(...args);captureTrace(trace,response);return response;},
-  prepareSendMessagesRequest:()=>{const draft=pendingSend.current;if(!draft)throw Error('No pending message');return {body:{message:draft.text,images:draft.images.length?draft.images:draft.contextImages,contextImageMessageId:draft.contextImageMessageId,requestId:draft.requestId}};}
+  prepareSendMessagesRequest:()=>{const draft=pendingSend.current;if(!draft)throw Error('No pending message');return {body:{message:draft.text,images:draft.images.length?draft.images:draft.contextImages,contextImageMessageId:draft.contextImageMessageId,requestId:draft.requestId,...(draft.retryAttemptId?{retryAttemptId:draft.retryAttemptId}:{})}};}
  }));
  const {messages,sendMessage,status,error,clearError,setMessages,stop}=useChat({
   id:game.id,transport,experimental_throttle:32,messages:initialMessages,
@@ -243,13 +243,18 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
   finally{
    if(version===chatVersion.current){
     reconciling.current=false;pendingSend.current=null;setAwaitingConfirmation(false);
-    const confirmed=value?.gameId===game.id&&value.messages.some(m=>m.request_id===draft.requestId);
+    const history=value?.gameId===game.id?value.messages:null;
+    const confirmed=history?.find(m=>m.role==='user'&&m.request_id===draft.requestId);
+    // Older deployments did not link replies; accept an immediately following
+    // legacy assistant row as completed during a rolling upgrade.
+    const next=confirmed?history[history.indexOf(confirmed)+1]:null;
+    const answered=confirmed&&history.some(m=>m.role==='assistant'&&String(m.reply_to_message_id)===String(confirmed.id))||next?.role==='assistant'&&next.reply_to_message_id==null;
     if(confirmed&&draft.images.length){
      const cache=sessionImages.current;cache.set(draft.requestId,draft.images);
      // Retain only three screenshot groups per game, in browser memory.
      while(cache.size>3)cache.delete(cache.keys().next().value);
     }
-    setRecovery(confirmed?null:draft);
+    setRecovery(answered||confirmed&&next?null:confirmed?{...draft,confirmedId:String(confirmed.id)}:draft);
     if(value?.gameId===game.id){appliedState.current=value.messages;setMessages(toChatMessages(value.messages,sessionImages.current));}
     else setMessages(toChatMessages(appliedState.current,sessionImages.current));
    }
@@ -269,7 +274,7 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
   if(busy||sending.current||reconciling.current||pendingSend.current)return false;
   pendingSend.current=draft;setRecovery(null);setAwaitingConfirmation(true);
   void Markdown.preload().catch(()=>{});sending.current=true;chatVersion.current++;chatPerf.current=beginPerf('chat-client');follow.current=true;setSendVersion(v=>v+1);clearError();
-  void sendMessage({text:draft.text,...(draft.images.length?{files:draft.images.map((url,i)=>({type:'file',mediaType:imageDataType(url),filename:'Screenshot '+(i+1),url}))}:{})})
+  void sendMessage({text:draft.text,...(draft.confirmedId?{messageId:draft.confirmedId}:{}),...(draft.images.length?{files:draft.images.map((url,i)=>({type:'file',mediaType:imageDataType(url),filename:'Screenshot '+(i+1),url}))}:{})})
    .catch(e=>{finishPerf(chatPerf.current,'error');chatPerf.current=null;notify(e.message);void reconcile();})
    .finally(()=>{sending.current=false;});
   return true;
@@ -280,7 +285,7 @@ export const Chat=memo(function Chat({game,state,onLoadMessages,onMemoryRefresh,
   const recent=!images.length&&state.messages.slice(-5).findLast(m=>m.role==='user'&&BigInt(m.id)>BigInt(state.memory_reset_message_id||0)&&sessionImages.current.has(m.request_id));
   return startSend({text,images,contextImages:recent?sessionImages.current.get(recent.request_id):[],contextImageMessageId:recent?String(recent.id):undefined,requestId:crypto.randomUUID()});
  },[startSend,state.messages,state.memory_reset_message_id,recovery]);
- const retry=()=>{if(recovery)startSend(recovery);};
+ const retry=()=>{if(recovery)startSend(recovery.confirmedId?{...recovery,retryAttemptId:crypto.randomUUID()}:recovery);};
  const discard=()=>{setRecovery(null);clearError();};
  // Keep the SDK controller subscribed outside Activity. Hidden presentation
  // trees preserve drafts and checklist state but don't run layout effects.

@@ -293,29 +293,39 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
   }
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));return json(res,200,{ok:true,...(await saveLegacyMemory(p.id,game,i))});}
   if(action==='chat'&&method==='POST'){
-   const i=z.object({message:z.string().trim().min(1).max(12000),images:z.array(z.string().max(MAX_IMAGE_DATA_LENGTH).refine(value=>Boolean(imageDataType(value)),'Invalid image')).max(MAX_CHAT_IMAGES).default([]),contextImageMessageId:z.string().regex(/^[1-9][0-9]{0,18}$/).refine(id=>/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n).optional(),requestId:z.uuid().optional()}).refine(value=>!value.contextImageMessageId||value.images.length>0,'Screenshot context requires pictures.').parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
+   const i=z.object({message:z.string().trim().min(1).max(12000),images:z.array(z.string().max(MAX_IMAGE_DATA_LENGTH).refine(value=>Boolean(imageDataType(value)),'Invalid image')).max(MAX_CHAT_IMAGES).default([]),contextImageMessageId:z.string().regex(/^[1-9][0-9]{0,18}$/).refine(id=>/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n).optional(),requestId:z.uuid().optional(),retryAttemptId:z.uuid().optional()}).refine(value=>!value.retryAttemptId||Boolean(value.requestId),'Retry requires the original request id.').refine(value=>!value.contextImageMessageId||value.images.length>0,'Screenshot context requires pictures.').parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
    let lease,lockHeld=true;
    const releaseLocal=()=>{if(lockHeld){activeChats.delete(lock);lockHeld=false;}};
    try{
     await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);
     const requestId=i.requestId||randomUUID();
     const existing=await query('SELECT id FROM messages WHERE player_id=$1 AND game_id=$2 AND request_id=$3',[p.id,game,requestId]);
-    if(existing.rows.length)return json(res,409,{error:'This message has already been submitted. Refresh the conversation.'});
+    if(existing.rows.length&&!i.retryAttemptId)return json(res,409,{error:'This message has already been submitted. Refresh the conversation.'});
     await enforceChatDailyRates(p.id);
     const images=await normalizeChatImages(i.images);
     // Persist only the question and idempotency key; the bytes are transient.
     const sourceMessageId=await transaction(async sql=>{
      await sql('SELECT id FROM players WHERE id=$1 FOR UPDATE',[p.id]);
-     const duplicate=await sql('SELECT id FROM messages WHERE player_id=$1 AND game_id=$2 AND request_id=$3',[p.id,game,requestId]);
-     if(duplicate.rows.length)throw Object.assign(Error('This message has already been submitted.'),{status:409});
+     const duplicate=(await sql("SELECT m.id,m.content,m.chat_attempt_id,pg.memory_reset_message_id FROM messages m JOIN player_games pg ON pg.player_id=m.player_id AND pg.game_id=m.game_id WHERE m.player_id=$1 AND m.game_id=$2 AND m.request_id=$3 AND m.role='user' FOR UPDATE OF m",[p.id,game,requestId])).rows[0];
+     const conflict=message=>Object.assign(Error(message),{status:409});
+     if(duplicate){
+      if(!i.retryAttemptId)throw conflict('This message has already been submitted.');
+      if(duplicate.content!==i.message||BigInt(duplicate.id)<=BigInt(duplicate.memory_reset_message_id))throw conflict('This question cannot be retried.');
+      if((await sql('SELECT 1 FROM messages WHERE player_id=$1 AND game_id=$2 AND id>$3 LIMIT 1',[p.id,game,duplicate.id])).rowCount)throw conflict('The conversation has already moved on. Refresh before retrying.');
+      if(duplicate.chat_attempt_id&&(await sql('SELECT 1 FROM active_chat_leases WHERE id=$1 AND expires_at>now()',[duplicate.chat_attempt_id])).rowCount)throw conflict('The original reply is still in progress.');
+     }else if(i.retryAttemptId)throw conflict('The original question was not found. Refresh the conversation.');
      if(i.contextImageMessageId){
       const {rows}=await sql("SELECT recent.id FROM (SELECT m.id,m.role FROM messages m JOIN player_games pg ON pg.player_id=m.player_id AND pg.game_id=m.game_id WHERE m.player_id=$1 AND m.game_id=$2 AND m.id>pg.memory_reset_message_id ORDER BY m.id DESC LIMIT 5) recent WHERE recent.id=$3 AND recent.role='user'",[p.id,game,i.contextImageMessageId]);
       if(!rows.length)throw Object.assign(Error('Screenshot context is no longer recent. Attach it again.'),{status:400});
      }
-     // The entitlement and message insert are atomic; a failed write before
-     // inference can be retried with the same id without charging twice.
-     await reserveChat(p,game,requestId,{run:fn=>fn(sql)});
-     return (await sql("INSERT INTO messages(player_id,game_id,role,content,request_id) VALUES($1,$2,'user',$3,$4) RETURNING id",[p.id,game,i.message,requestId])).rows[0].id;
+     // A deliberate new generation consumes usage; an unconfirmed first
+     // submission keeps its original idempotency key. No duplicate question.
+     await reserveChat(p,game,i.retryAttemptId||requestId,{run:fn=>fn(sql)});
+     if(duplicate){
+      await sql('UPDATE messages SET chat_attempt_id=$1 WHERE id=$2',[lease,duplicate.id]);
+      return duplicate.id;
+     }
+     return (await sql("INSERT INTO messages(player_id,game_id,role,content,request_id,chat_attempt_id) VALUES($1,$2,'user',$3,$4,$5) RETURNING id",[p.id,game,i.message,requestId,lease])).rows[0].id;
     });markPerf('admission');
     const context=await loadChatContext(p.id,game,i.message);
     if(i.contextImageMessageId){

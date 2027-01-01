@@ -8,15 +8,23 @@ import {answerContext} from './ui.mjs';
 // One atomic statement: there can be no completed chat without a durable
 // follow-up event, or a follow-up for an uncommitted answer.
 export async function persistChatCompletion({playerId,gameId,userMessageId,answer,lease}){
- const result=await query(`WITH saved AS (
-  INSERT INTO messages(player_id,game_id,role,content,ui,live_sources,activity)
-  VALUES($1,$2,'assistant',$3,$4,$5,$10) RETURNING id,player_id,game_id
+ const result=await query(`WITH current_attempt AS (
+  SELECT u.id FROM messages u
+  JOIN player_games pg ON pg.player_id=u.player_id AND pg.game_id=u.game_id
+  WHERE u.id=$6 AND u.player_id=$1 AND u.game_id=$2 AND u.role='user'
+    AND u.chat_attempt_id=$9 AND u.id>pg.memory_reset_message_id
+    AND EXISTS(SELECT 1 FROM active_chat_leases WHERE id=$9 AND player_id=$1 AND expires_at>now())
+  FOR UPDATE OF u
+ ), saved AS (
+  INSERT INTO messages(player_id,game_id,role,content,ui,live_sources,activity,reply_to_message_id)
+  SELECT $1,$2,'assistant',$3,$4,$5,$10,id FROM current_attempt RETURNING id,player_id,game_id
  ), recorded AS (
   INSERT INTO chat_outbox(message_id,user_message_id,player_id,game_id,evidence,live_evidence)
   SELECT id,$6,player_id,game_id,$7,$8 FROM saved RETURNING message_id
  ), released AS (
   DELETE FROM active_chat_leases WHERE id=$9 AND player_id=$1
  ) SELECT message_id FROM recorded`,[playerId,gameId,answer.content,JSON.stringify(answer.ui),JSON.stringify(answer.liveSources||[]),userMessageId,JSON.stringify(answer.evidence||[]),JSON.stringify(answer.liveEvidence||[]),lease,JSON.stringify(answer.activity||[])]);
+ if(!result.rows.length)throw Object.assign(Error('Chat attempt is no longer current.'),{status:409});
  return result.rows[0].message_id;
 }
 
