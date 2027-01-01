@@ -1,3 +1,4 @@
+import {checkIngestionModeration} from './moderation-limits.mjs';
 const limitError=message=>Object.assign(Error(message),{status:429});
 const defaults={ingestion:20,memory:100,gap:100,proposal:20};
 function envLimit(key,fallback,max){
@@ -25,5 +26,6 @@ export async function retryIngestionJob(sql,job){
  if(job.kind!=='ingestion'||!['failed','review'].includes(job.status))throw Object.assign(Error('Contribution cannot be retried.'),{status:409});
  if(job.attempts>=jobLimits('ingestion').attempts)throw limitError('Maximum processing attempts reached. Submit a new source proposal if needed.');
  await checkJobAdmission(sql,job.player_id,'ingestion',{retry:true});
+ await checkIngestionModeration(sql,job.player_id,job.game_id,{retryId:job.id});
  await sql("UPDATE jobs SET status='queued',error=NULL,result=NULL,updated_at=now() WHERE id=$1",[job.id]);
 }

@@ -4,6 +4,7 @@ import pg from 'pg';
 import {warnBackground} from './background.mjs';
 import {measureQuery} from './performance.mjs';
 import {checkJobAdmission} from './job-limits.mjs';
+import {checkIngestionModeration} from './moderation-limits.mjs';
 import { readFile } from 'node:fs/promises';
 import { createHash,randomUUID } from 'node:crypto';
 import {withDatabaseLock,KNOWLEDGE_SYNC_LOCK} from './db-locks.mjs';
@@ -70,6 +71,7 @@ export async function memory(player,game){
 export async function enqueueWithin(sql,player,game,kind,payload){
  const id=randomUUID();
  await checkJobAdmission(sql,player,kind);
+ if(kind==='ingestion')await checkIngestionModeration(sql,player,game);
  await sql('INSERT INTO jobs(id,player_id,game_id,kind,payload) VALUES($1,$2,$3,$4,$5)',[id,player,game,kind,JSON.stringify(payload)]);
  return id;
 }

@@ -14,11 +14,13 @@ import {collectActivity} from '../shared/chat-activity.mjs';
 import { createChatStream } from './chat-stream.mjs';
 import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
+import {hashedAsset,retainedAsset,publishWebAssets} from './web-assets.mjs';
 import { z } from 'zod';
 import { db,query,init,enqueue,ensurePlayerGame,syncKnowledge } from './store.mjs';
 import { initAuth,getPlayer,authNodeHandler,mcpNodeHandler,googleEnabled,nativeEmailEnabled } from './auth.mjs';
 import { config,chat,listModels,transcribeVoice } from './model.mjs';
 import {MAX_VOICE_BYTES,voiceAudioType} from '../shared/chat-voice.mjs';
+import {normalizeVoiceAudio} from './voice-audio.mjs';
 import { gameIdSchema,documentPathSchema } from './knowledge.mjs';
 import { workerTick } from './jobs.mjs';
 import {createLifecycle} from './lifecycle.mjs';
@@ -46,7 +48,10 @@ if(!process.env.APP_SECRET || process.env.APP_SECRET.length<32)throw Error('APP_
 // initialization have succeeded. Serialize startup against other replicas.
 await withDatabaseLock(STARTUP_LOCK,async()=>{await init();await initAuth();});
 if(process.env.NODE_ENV==='production'&&!(await stat(resolve('dist/index.html'))).isFile())throw Error('Missing production web build');
+// Copy immutable assets into the shared volume before the new instance is ready.
+await publishWebAssets();
 const lifecycle=createLifecycle(db);
+if(process.env.WEB_ASSET_CACHE_DIR)lifecycle.schedule('Web asset retention refresh failed',publishWebAssets,24*60*60*1000);
 if(communityGitEnabled()){
  lifecycle.schedule('Knowledge Git sync failed; retaining last valid snapshot',syncKnowledge,60000);
  lifecycle.schedule('Publication tick failed',publicationTick,5000);
@@ -64,9 +69,27 @@ const proposalInput=z.discriminatedUnion('kind',[
  z.object({kind:z.literal('note'),path:documentPathSchema,revisionOf:z.uuid().optional(),note:z.string().trim().min(1).max(4000),quotedText:z.string().trim().max(1000).optional().default(''),source:z.string().trim().max(2000).optional().default(''),licenseGranted:z.boolean()}),
  z.object({kind:z.literal('report'),path:documentPathSchema,revisionOf:z.uuid().optional(),reason:z.enum(['inaccurate','outdated','unverified','broken_source','other']),note:z.string().trim().min(1).max(4000),quotedText:z.string().trim().max(1000).optional().default(''),source:z.string().trim().max(2000).optional().default('')}),
 ]);
+const requiredSummaryPage=params=>{params.set('summary','1');if(!params.has('offset'))params.set('offset','0');return summaryPage(params);};
 const activeChats=new Set();
-const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.woff2':'font/woff2'};
-async function staticFile(req,res,path){const root=resolve('dist');const abs=resolve(root,'.'+path);if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});let file=abs;try{if(!(await stat(file)).isFile())file=resolve(root,'index.html');}catch{file=resolve(root,'index.html');}try{const data=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':file.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache'});res.end(data);}catch{json(res,503,{error:'Run npm run build first.'});}}
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.gif':'image/gif','.avif':'image/avif','.webmanifest':'application/manifest+json','.woff':'font/woff','.woff2':'font/woff2','.wasm':'application/wasm'};
+async function staticFile(req,res,path){
+ const root=resolve('dist'),abs=resolve(root,'.'+path);
+ if(abs!==root&&!abs.startsWith(root+sep))return json(res,403,{error:'Forbidden'});
+ if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Method not allowed'});
+ const read=async file=>{if(!file)return null;try{return await readFile(file);}catch(error){if(!['ENOENT','EISDIR','ENOTDIR'].includes(error.code))throw error;return null;}};
+ let file=abs,data=await read(file);
+ if(data===null){
+  file=retainedAsset(path);data=await read(file);
+ }
+ if(data===null){
+  // Missing chunks and other assets are never HTML, even during a rollout.
+  if(path==='/assets'||path.startsWith('/assets/')||extname(path)||req.headers.accept&&!String(req.headers.accept).includes('text/html')&&!String(req.headers.accept).includes('*/*'))return json(res,404,{error:'Asset not found'});
+  file=resolve(root,'index.html');data=await read(file);
+  if(data===null)return json(res,503,{error:'Run npm run build first.'});
+ }
+ res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':hashedAsset(path)?'public, max-age=31536000, immutable':'no-cache','Content-Length':data.length});
+ res.end(req.method==='HEAD'?undefined:data);
+}
 const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async()=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://imgs.search.brave.com https://www.jp.square-enix.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
  if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000');
@@ -126,7 +149,7 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
  }
  if(path==='/api/community/submissions'&&method==='GET'){
   const params=new URL(req.url,'http://localhost').searchParams,rawGame=params.get('game'),viewer=await getPlayer(req).catch(()=>null);
-  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null,includeAll:viewer?.admin===true&&params.get('all')==='1',summaryOnly:params.get('summary')==='1',page:summaryPage(params)}));
+  return json(res,200,await listProposals({gameId:rawGame?gameIdSchema.parse(rawGame):null,viewerId:viewer?.id||null,includeAll:viewer?.admin===true&&params.get('all')==='1',summaryOnly:true,page:requiredSummaryPage(params)}));
  }
  const publicProposal=path.match(/^\/api\/community\/submissions\/([a-f0-9-]{36})$/);
  if(publicProposal&&method==='GET')return json(res,200,await readProposal(publicProposal[1],await getPlayer(req).catch(()=>null)));
@@ -153,14 +176,17 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
   const reservation=await reserveVoiceTranscription(p.id);
   const abort=new AbortController(),onClose=()=>{if(!res.writableEnded)abort.abort();};
   res.once('close',onClose);
+  const uploadTimer=setTimeout(()=>req.destroy(),20000);
   try{
    const chunks=[];let total=0;
    for await(const chunk of req){total+=chunk.length;if(total>MAX_VOICE_BYTES)return json(res,413,{error:'Recording is too large.'});chunks.push(chunk);}
+   clearTimeout(uploadTimer);
    if(!total)return json(res,400,{error:'No audio was recorded.'});
    if(abort.signal.aborted)return;
-   const text=await transcribeVoice(Buffer.concat(chunks),type,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(40000)])});
+   const audio=await normalizeVoiceAudio(Buffer.concat(chunks),type,{signal:abort.signal});
+   const text=await transcribeVoice(audio,'audio/wav',{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(40000)])});
    if(!abort.signal.aborted)return json(res,200,{text});
-  }finally{res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Voice transcription reservation cleanup failed'));}
+  }finally{clearTimeout(uploadTimer);res.off('close',onClose);await releaseTranscription(reservation).catch(()=>console.warn('Voice transcription reservation cleanup failed'));}
  }
  if(path==='/api/me'&&method==='GET')return json(res,200,me());
  if(path==='/api/workspace'&&method==='GET'){
@@ -288,29 +314,39 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
   }
   if(action==='memory'&&method==='POST'){const i=z.object({memory:z.string().max(12000),progress:z.string().max(1000)}).parse(await body(req));return json(res,200,{ok:true,...(await saveLegacyMemory(p.id,game,i))});}
   if(action==='chat'&&method==='POST'){
-   const i=z.object({message:z.string().trim().min(1).max(12000),images:z.array(z.string().max(MAX_IMAGE_DATA_LENGTH).refine(value=>Boolean(imageDataType(value)),'Invalid image')).max(MAX_CHAT_IMAGES).default([]),contextImageMessageId:z.string().regex(/^[1-9][0-9]{0,18}$/).refine(id=>/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n).optional(),requestId:z.uuid().optional()}).refine(value=>!value.contextImageMessageId||value.images.length>0,'Screenshot context requires pictures.').parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
+   const i=z.object({message:z.string().trim().min(1).max(12000),images:z.array(z.string().max(MAX_IMAGE_DATA_LENGTH).refine(value=>Boolean(imageDataType(value)),'Invalid image')).max(MAX_CHAT_IMAGES).default([]),contextImageMessageId:z.string().regex(/^[1-9][0-9]{0,18}$/).refine(id=>/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n).optional(),requestId:z.uuid().optional(),retryAttemptId:z.uuid().optional()}).refine(value=>!value.retryAttemptId||Boolean(value.requestId),'Retry requires the original request id.').refine(value=>!value.contextImageMessageId||value.images.length>0,'Screenshot context requires pictures.').parse(await body(req)),c=config(p);if(!c.key)return json(res,400,{error:'The server OpenRouter API key is not configured.'});const lock=p.id+':'+game;if(activeChats.has(lock))return json(res,409,{error:'A reply is still in progress.'});activeChats.add(lock);
    let lease,lockHeld=true;
    const releaseLocal=()=>{if(lockHeld){activeChats.delete(lock);lockHeld=false;}};
    try{
     await enforceRate('chat',p.id);lease=await reserveChatLease(p.id);
     const requestId=i.requestId||randomUUID();
     const existing=await query('SELECT id FROM messages WHERE player_id=$1 AND game_id=$2 AND request_id=$3',[p.id,game,requestId]);
-    if(existing.rows.length)return json(res,409,{error:'This message has already been submitted. Refresh the conversation.'});
+    if(existing.rows.length&&!i.retryAttemptId)return json(res,409,{error:'This message has already been submitted. Refresh the conversation.'});
     await enforceChatDailyRates(p.id);
     const images=await normalizeChatImages(i.images);
     // Persist only the question and idempotency key; the bytes are transient.
     const sourceMessageId=await transaction(async sql=>{
      await sql('SELECT id FROM players WHERE id=$1 FOR UPDATE',[p.id]);
-     const duplicate=await sql('SELECT id FROM messages WHERE player_id=$1 AND game_id=$2 AND request_id=$3',[p.id,game,requestId]);
-     if(duplicate.rows.length)throw Object.assign(Error('This message has already been submitted.'),{status:409});
+     const duplicate=(await sql("SELECT m.id,m.content,m.chat_attempt_id,pg.memory_reset_message_id FROM messages m JOIN player_games pg ON pg.player_id=m.player_id AND pg.game_id=m.game_id WHERE m.player_id=$1 AND m.game_id=$2 AND m.request_id=$3 AND m.role='user' FOR UPDATE OF m",[p.id,game,requestId])).rows[0];
+     const conflict=message=>Object.assign(Error(message),{status:409});
+     if(duplicate){
+      if(!i.retryAttemptId)throw conflict('This message has already been submitted.');
+      if(duplicate.content!==i.message||BigInt(duplicate.id)<=BigInt(duplicate.memory_reset_message_id))throw conflict('This question cannot be retried.');
+      if((await sql('SELECT 1 FROM messages WHERE player_id=$1 AND game_id=$2 AND id>$3 LIMIT 1',[p.id,game,duplicate.id])).rowCount)throw conflict('The conversation has already moved on. Refresh before retrying.');
+      if(duplicate.chat_attempt_id&&(await sql('SELECT 1 FROM active_chat_leases WHERE id=$1 AND expires_at>now()',[duplicate.chat_attempt_id])).rowCount)throw conflict('The original reply is still in progress.');
+     }else if(i.retryAttemptId)throw conflict('The original question was not found. Refresh the conversation.');
      if(i.contextImageMessageId){
       const {rows}=await sql("SELECT recent.id FROM (SELECT m.id,m.role FROM messages m JOIN player_games pg ON pg.player_id=m.player_id AND pg.game_id=m.game_id WHERE m.player_id=$1 AND m.game_id=$2 AND m.id>pg.memory_reset_message_id ORDER BY m.id DESC LIMIT 5) recent WHERE recent.id=$3 AND recent.role='user'",[p.id,game,i.contextImageMessageId]);
       if(!rows.length)throw Object.assign(Error('Screenshot context is no longer recent. Attach it again.'),{status:400});
      }
-     // The entitlement and message insert are atomic; a failed write before
-     // inference can be retried with the same id without charging twice.
-     await reserveChat(p,game,requestId,{run:fn=>fn(sql)});
-     return (await sql("INSERT INTO messages(player_id,game_id,role,content,request_id) VALUES($1,$2,'user',$3,$4) RETURNING id",[p.id,game,i.message,requestId])).rows[0].id;
+     // A deliberate new generation consumes usage; an unconfirmed first
+     // submission keeps its original idempotency key. No duplicate question.
+     await reserveChat(p,game,i.retryAttemptId||requestId,{run:fn=>fn(sql)});
+     if(duplicate){
+      await sql('UPDATE messages SET chat_attempt_id=$1 WHERE id=$2',[lease,duplicate.id]);
+      return duplicate.id;
+     }
+     return (await sql("INSERT INTO messages(player_id,game_id,role,content,request_id,chat_attempt_id) VALUES($1,$2,'user',$3,$4,$5) RETURNING id",[p.id,game,i.message,requestId,lease])).rows[0].id;
     });markPerf('admission');
     const context=await loadChatContext(p.id,game,i.message);
     if(i.contextImageMessageId){
@@ -441,7 +477,7 @@ const server=createServer((req,res)=>lifecycle.track(traceRequest(req,res,async(
    return json(res,200,(await query("SELECT * FROM ("+projection+") ranked ORDER BY "+order+" LIMIT 200")).rows);
   }
   if(path==='/api/admin/jobs'&&method==='GET')return json(res,200,(await query("SELECT j.id,j.game_id,j.kind,j.status,j.payload->>'source' AS source,j.payload->>'url' AS url,j.result,j.error,j.created_at,j.reviewed_at,cp.status AS publication_status,cp.pr_number,cp.error AS publication_error,(j.payload->>'licenseGranted'='true') AS license_granted,g.title,g.publication,CASE WHEN j.kind='game' THEN g.logo ELSE '' END AS logo,p.email AS contributor FROM jobs j JOIN games g ON g.id=j.game_id JOIN players p ON p.id=j.player_id LEFT JOIN community_publications cp ON cp.id=j.id WHERE g.scope='community' AND j.kind IN ('ingestion','game','source','hub') ORDER BY (j.status='review') DESC,j.created_at DESC LIMIT 200")).rows);
-  if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true}));
+  if(path==='/api/admin/proposals'&&method==='GET')return json(res,200,await listProposals({viewerId:p.id,includeAll:true,page:requiredSummaryPage(new URL(req.url,'http://localhost').searchParams)}));
   const publication=path.match(/^\/api\/admin\/publications\/([a-f0-9-]{36})$/);
   if(publication&&method==='GET')return json(res,200,await publicationStatus(publication[1]));
   if(publication&&method==='POST'){if(!await retryPublication(publication[1]))return json(res,409,{error:'No failed publication to retry.'});return json(res,200,{ok:true});}
