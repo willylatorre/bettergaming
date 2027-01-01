@@ -14,6 +14,8 @@ function dbFixture({games=[],owned=local}={}){
   calls.push({statement,params});
   if(statement.startsWith('SELECT id,title FROM games'))return {rows:owned&&params[0]===owned.id&&params[1]===owned.owner_id&&owned.scope==='local'&&owned.publication==='published'?[owned]:[]};
   if(statement.startsWith('SELECT id,title,scope,publication FROM games'))return {rows:games};
+  // The promotion path now checks the shared moderation quota before submitting.
+  if(statement.startsWith('WITH submissions AS ('))return {rows:[{pending:0,daily:0,global:0}],rowCount:1};
   if(statement.startsWith('SELECT pg_advisory_xact_lock')||statement.startsWith('INSERT INTO '))return {rows:[],rowCount:1};
   throw Error('Unexpected SQL: '+statement);
  };
