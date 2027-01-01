@@ -1,6 +1,12 @@
 body {
- padding-top: env(safe-area-inset-top);
- padding-bottom: env(safe-area-inset-bottom);
- padding-left: env(safe-area-inset-left);
- padding-right: env(safe-area-inset-right);
+ --native-safe-top: env(safe-area-inset-top, 0px);
+ --native-safe-bottom: env(safe-area-inset-bottom, 0px);
+ --native-safe-left: env(safe-area-inset-left, 0px);
+ --native-safe-right: env(safe-area-inset-right, 0px);
+ padding: var(--native-safe-top) var(--native-safe-right) var(--native-safe-bottom) var(--native-safe-left);
+}
+
+body .auth-page {
+ height: auto;
+ min-height: calc(100dvh - var(--native-safe-top) - var(--native-safe-bottom));
 }

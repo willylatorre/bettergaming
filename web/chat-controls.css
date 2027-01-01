@@ -117,3 +117,9 @@
 .composer-recovery>div { flex:1; min-width:0; display:grid; gap:2px; }
 .composer-recovery span { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .composer-recovery .secondary { flex:none; padding:6px 10px; font-size:12px; }
+
+/* Keep some transcript visible when the keyboard leaves a short viewport. */
+.workspace-app[data-viewport-inset] .chat .composer:not(.composer-compact) > textarea {
+ min-height: clamp(48px, calc(var(--workspace-visible-height) * 0.28), 84px);
+ max-height: clamp(48px, calc(var(--workspace-visible-height) * 0.28), 220px);
+}

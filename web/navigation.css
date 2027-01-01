@@ -135,3 +135,14 @@
   font-size: 13px;
   line-height: 1.4;
 }
+
+.app.workspace-app {
+ height: calc(100dvh - var(--native-safe-top, 0px) - var(--native-safe-bottom, 0px));
+}
+.workspace-app > .workspace-sidebar { height: 100%; }
+.app.workspace-app[data-viewport-inset] {
+ position: fixed;
+ inset: calc(var(--workspace-visible-top) + var(--native-safe-top, 0px))
+        var(--native-safe-right, 0px) auto var(--native-safe-left, 0px);
+ height: max(0px, calc(var(--workspace-visible-height) - var(--native-safe-top, 0px)));
+}
